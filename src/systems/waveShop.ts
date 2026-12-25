@@ -1,0 +1,712 @@
+import { SeededPRNG } from '../core/prng.ts';
+import type { ContentRegistry } from './contentRegistry.ts';
+import type {
+  ComboCardDef,
+  EquippedSkillState,
+  GuardianCoreDef,
+  ShopItem,
+  SkillDef,
+  SkillTag,
+} from '../types/contracts.ts';
+
+export interface WaveShopContext {
+  wave: number;
+  coreId: string;
+  primarySkill: EquippedSkillState;
+  auxSkills: readonly EquippedSkillState[];
+  activeCombos: readonly string[];
+  hardpoints: readonly { id: string }[];
+  previousOfferings?: readonly ShopItem[];
+  equippedChipIds?: readonly string[];
+  slotCount?: number;
+}
+
+export interface TagSynergyTierInfo {
+  tag: SkillTag;
+  count: number;
+  tier: 0 | 2 | 3 | 4;
+  summary: string;
+}
+
+export interface TagSynergyBonuses {
+  thermalBurnCapBonus: number;
+  thermalKillHeal: number;
+  voltaicChainRangePct: number;
+  voltaicParalyzeVuln: boolean;
+  photonicResPen: number;
+  photonicCritMultBonus: number;
+  kineticProjSpeedPct: number;
+  kineticHighHpDmgPct: number;
+  gravitonFieldDurationBonusSec: number;
+  gravitonFieldWallDmgReduction: number;
+  cryoChillSlowBonus: number;
+  cryoShatterDmgPct: number;
+  milestones: TagSynergyTierInfo[];
+}
+
+const BASE_INTEREST_CAP = 30;
+const MAX_SKILL_LEVEL = 5;
+
+const STAT_MOD_POOL: readonly {
+  refId: string;
+  title: string;
+  description: string;
+  cost: number;
+  rarity: 'common' | 'rare' | 'epic';
+  statMod: NonNullable<ShopItem['statMod']>;
+  tags: SkillTag[];
+}[] = [
+  {
+    refId: 'mod_atk_10',
+    title: 'Overclocked Bus +10%',
+    description: '+10% Core Base ATK for this run.',
+    cost: 16,
+    rarity: 'common',
+    statMod: { stat: 'atkPct', value: 0.1 },
+    tags: ['kinetic'],
+  },
+  {
+    refId: 'mod_atk_18',
+    title: 'Quantum Amplifier +18%',
+    description: '+18% Core Base ATK for this run.',
+    cost: 26,
+    rarity: 'rare',
+    statMod: { stat: 'atkPct', value: 0.18 },
+    tags: ['photonic'],
+  },
+  {
+    refId: 'mod_crit_rate',
+    title: 'Precision Optics +8%',
+    description: '+8% global Critical Hit Rate.',
+    cost: 18,
+    rarity: 'common',
+    statMod: { stat: 'critRate', value: 0.08 },
+    tags: ['photonic'],
+  },
+  {
+    refId: 'mod_crit_mult',
+    title: 'Lethal Vector +25%',
+    description: '+25% global Critical Damage Multiplier.',
+    cost: 22,
+    rarity: 'rare',
+    statMod: { stat: 'critMult', value: 0.25 },
+    tags: ['kinetic'],
+  },
+  {
+    refId: 'mod_armor_pen',
+    title: 'Phase Penetrator +12%',
+    description: 'Ignores 12% enemy elemental resistance.',
+    cost: 20,
+    rarity: 'rare',
+    statMod: { stat: 'armorPen', value: 0.12 },
+    tags: ['voltaic'],
+  },
+  {
+    refId: 'mod_cdr_8',
+    title: 'Cooling Loop +8% CDR',
+    description: '+8% global skill cooldown reduction.',
+    cost: 20,
+    rarity: 'rare',
+    statMod: { stat: 'cdrPct', value: 0.08 },
+    tags: ['graviton'],
+  },
+  {
+    refId: 'mod_wall_heal',
+    title: 'Emergency Firewall Patch',
+    description: 'Immediately repairs 220 Firewall HP.',
+    cost: 15,
+    rarity: 'common',
+    statMod: { stat: 'firewallHeal', value: 220 },
+    tags: ['graviton'],
+  },
+  {
+    refId: 'mod_max_hp',
+    title: 'Reinforced Bulkhead +180',
+    description: '+180 Firewall Max HP and heals 180 HP.',
+    cost: 22,
+    rarity: 'rare',
+    statMod: { stat: 'maxHp', value: 180 },
+    tags: ['kinetic'],
+  },
+];
+
+/**
+ * Inter-wave Compound Interest:
+ * Interest Gain = min(floor(unspentShards / 10), 30 + core.interestCapBonus + chipBonus)
+ */
+export function computeInterest(
+  shards: number,
+  core: GuardianCoreDef,
+  chipBonus: number = 0,
+): number {
+  if (shards <= 0) return 0;
+  const raw = Math.floor(shards / 10);
+  const cap = Math.max(0, BASE_INTEREST_CAP + core.interestCapBonus + chipBonus);
+  return Math.min(raw, cap);
+}
+
+/**
+ * Dynamic Escalating Reroll Cost (resets every wave):
+ * RerollCost(w, r) = floor(4 + 1.5 * w) + r * floor(2 + 0.8 * w)
+ */
+export function computeRerollCost(
+  wave: number,
+  rerollCount: number,
+  discountPct: number = 0,
+): number {
+  const w = Math.max(1, wave);
+  const r = Math.max(0, rerollCount);
+  const base = Math.floor(4 + 1.5 * w) + r * Math.floor(2 + 0.8 * w);
+  const clampedDiscount = Math.max(0, Math.min(0.9, discountPct));
+  return Math.max(1, Math.floor(base * (1 - clampedDiscount)));
+}
+
+export function getEligibleCombos(
+  primarySkill: EquippedSkillState,
+  auxSkills: readonly EquippedSkillState[],
+  activeCombos: readonly string[],
+  registry: ContentRegistry,
+): ComboCardDef[] {
+  const levelBySkill = new Map<string, number>();
+  levelBySkill.set(primarySkill.skillId, primarySkill.level);
+  for (const aux of auxSkills) {
+    const prev = levelBySkill.get(aux.skillId) ?? 0;
+    levelBySkill.set(aux.skillId, Math.max(prev, aux.level));
+  }
+
+  const ownedComboSet = new Set(activeCombos);
+  const eligible: ComboCardDef[] = [];
+
+  for (const combo of registry.getAllCombos()) {
+    if (ownedComboSet.has(combo.id)) continue;
+    const lvlA = levelBySkill.get(combo.skillA) ?? 0;
+    const lvlB = levelBySkill.get(combo.skillB) ?? 0;
+    if (lvlA >= 2 && lvlB >= 2) {
+      eligible.push(combo);
+    }
+  }
+  return eligible;
+}
+
+function isSkillForbiddenForCore(skill: SkillDef, core: GuardianCoreDef): boolean {
+  if (!core.forbiddenTags || core.forbiddenTags.length === 0) return false;
+  for (const forbidden of core.forbiddenTags) {
+    if (skill.tags.includes(forbidden)) return true;
+  }
+  return false;
+}
+
+function applyPriceModifiers(
+  baseCost: number,
+  wave: number,
+  core: GuardianCoreDef,
+  rarity: ShopItem['rarity'],
+  tags: readonly SkillTag[],
+  equippedChipIds: readonly string[],
+): number {
+  let mult = 1.0;
+
+  if (core.modifiers.shopPriceWaveInflation && wave > 1) {
+    // ABSOLUTE-ZERO only inflates non-Cryo items when cryoShopDiscount is set; BROKER-77 inflates all
+    const isCryoItem = tags.includes('cryo');
+    if (!(core.modifiers.cryoShopDiscount && isCryoItem)) {
+      mult += core.modifiers.shopPriceWaveInflation * (wave - 1);
+    }
+  }
+
+  if (core.modifiers.cryoShopDiscount && tags.includes('cryo')) {
+    mult *= 1 - core.modifiers.cryoShopDiscount;
+  }
+
+  if (equippedChipIds.includes('chip_bus_synergy_accel') && rarity === 'common') {
+    mult *= 1.2;
+  }
+
+  if (equippedChipIds.includes('chip_bus_discount_relay')) {
+    mult *= 0.92;
+  }
+
+  return Math.max(5, Math.round(baseCost * mult));
+}
+
+export function generateShopOfferings(
+  state: WaveShopContext,
+  registry: ContentRegistry,
+  prng: SeededPRNG,
+): ShopItem[] {
+  const core = registry.getCore(state.coreId);
+  if (!core) return [];
+
+  const equippedChipIds = state.equippedChipIds ?? [];
+  const hasFifthSlotChip = equippedChipIds.includes('chip_bus_fifth_slot');
+  const hasSynergyAccel = equippedChipIds.includes('chip_bus_synergy_accel');
+  const targetSlots = state.slotCount ?? (hasFifthSlotChip ? 5 : 4);
+
+  // Preserve free-locked, unpurchased items from previous wave/roll
+  const offerings: ShopItem[] = [];
+  const usedKeys = new Set<string>();
+
+  if (state.previousOfferings) {
+    for (const prev of state.previousOfferings) {
+      if (prev.locked && !prev.purchased && offerings.length < targetSlots) {
+        offerings.push({ ...prev });
+        usedKeys.add(`${prev.kind}:${prev.refId}`);
+      }
+    }
+  }
+
+  const equippedList: EquippedSkillState[] = [state.primarySkill, ...state.auxSkills];
+  const equippedIds = new Set(equippedList.map((s) => s.skillId));
+  const auxFull = state.auxSkills.length >= core.maxAuxSlots;
+  const ownedHardpoints = new Set(state.hardpoints.map((h) => h.id));
+  const hardpointsFull = state.hardpoints.length >= core.hardpointSlots;
+
+  // Build weighted candidate pool
+  type Candidate = { item: Omit<ShopItem, 'uid' | 'locked' | 'purchased'>; weight: number };
+  const candidates: Candidate[] = [];
+
+  // 1. Unowned new skills — STRICT ANTI-DILUTION INVARIANT: 0% weight when aux slots are full!
+  if (!auxFull) {
+    const newSkillWeight = 18;
+    for (const skill of registry.getAllSkills()) {
+      if (equippedIds.has(skill.id)) continue;
+      if (isSkillForbiddenForCore(skill, core)) continue;
+      const cost = applyPriceModifiers(
+        skill.shopCost,
+        state.wave,
+        core,
+        'rare',
+        skill.tags,
+        equippedChipIds,
+      );
+      candidates.push({
+        weight: newSkillWeight,
+        item: {
+          kind: 'skill_new',
+          refId: skill.id,
+          title: skill.name,
+          subtitle: `NEW AUXILIARY (${skill.element.toUpperCase()})`,
+          description: skill.description,
+          cost,
+          rarity: 'rare',
+          tags: [...skill.tags],
+        },
+      });
+    }
+  }
+
+  // 2. Equipped skill level upgrades (Lv.1 -> Lv.5)
+  for (const eq of equippedList) {
+    if (eq.level >= MAX_SKILL_LEVEL) continue;
+    const skill = registry.getSkill(eq.skillId);
+    if (!skill) continue;
+    const isPrimary = eq.skillId === state.primarySkill.skillId;
+    const upgradeBaseCost = Math.round(skill.shopCost * (0.85 + eq.level * 0.25));
+    const cost = applyPriceModifiers(
+      upgradeBaseCost,
+      state.wave,
+      core,
+      eq.level >= 4 ? 'epic' : 'rare',
+      skill.tags,
+      equippedChipIds,
+    );
+    candidates.push({
+      weight: auxFull ? (isPrimary ? 24 : 18) : (isPrimary ? 20 : 14),
+      item: {
+        kind: 'skill_upgrade',
+        refId: skill.id,
+        title: `${skill.name} Lv.${eq.level + 1}`,
+        subtitle: isPrimary ? 'PRIMARY UPGRADE' : 'AUXILIARY UPGRADE',
+        description: `Upgrades ${skill.name} to Lv.${eq.level + 1} (+22% base damage & scaling).`,
+        cost,
+        rarity: eq.level >= 4 ? 'epic' : 'rare',
+        tags: [...skill.tags],
+      },
+    });
+  }
+
+  // 3. Chain Evolution cards for equipped skills (only)
+  const chainBaseWeight = auxFull ? 28 : 20;
+  for (const eq of equippedList) {
+    const skill = registry.getSkill(eq.skillId);
+    if (!skill) continue;
+    const isPrimary = eq.skillId === state.primarySkill.skillId;
+
+    for (const chain of skill.chains) {
+      const currentStacks = eq.chains[chain.id] ?? 0;
+      if (currentStacks >= chain.maxStacks) continue;
+      // Keystones unlock from wave 6+ (or wave 10 mid-boss draft) or skill Lv >= 3
+      if (chain.isKeystone && state.wave < 6 && eq.level < 3) continue;
+
+      const rarity: ShopItem['rarity'] = chain.isKeystone
+        ? 'legendary'
+        : chain.tier === 2
+          ? 'epic'
+          : 'common';
+      const cost = applyPriceModifiers(
+        chain.baseCost,
+        state.wave,
+        core,
+        rarity,
+        skill.tags,
+        equippedChipIds,
+      );
+
+      let weight = chain.isKeystone
+        ? chainBaseWeight * 0.55
+        : chain.tier === 2
+          ? chainBaseWeight * 0.8
+          : chainBaseWeight;
+
+      // MONOLITH-1 boosts primary Chain card weight
+      if (isPrimary && core.id === 'monolith_1') {
+        weight *= 1.6;
+      }
+      if (chain.isKeystone && hasSynergyAccel) {
+        weight *= 2.0;
+      }
+
+      candidates.push({
+        weight,
+        item: {
+          kind: 'chain',
+          refId: chain.id,
+          title: chain.name,
+          subtitle: `${skill.name} CHAIN T${chain.tier}`,
+          description: chain.description,
+          cost,
+          rarity,
+          tags: [...skill.tags],
+        },
+      });
+    }
+  }
+
+  // 4. Cross-Skill Combo Cards (unlocked when both skillA & skillB are equipped at Lv >= 2)
+  const eligibleCombos = getEligibleCombos(
+    state.primarySkill,
+    state.auxSkills,
+    state.activeCombos,
+    registry,
+  );
+  for (const combo of eligibleCombos) {
+    const skillA = registry.getSkill(combo.skillA);
+    const skillB = registry.getSkill(combo.skillB);
+    const tags: SkillTag[] = [];
+    if (skillA) tags.push(skillA.element);
+    if (skillB && !tags.includes(skillB.element)) tags.push(skillB.element);
+
+    const cost = applyPriceModifiers(
+      combo.cost,
+      state.wave,
+      core,
+      'legendary',
+      tags,
+      equippedChipIds,
+    );
+    let weight = auxFull ? 36 : 24;
+    if (hasSynergyAccel) weight *= 2.0;
+
+    candidates.push({
+      weight,
+      item: {
+        kind: 'combo',
+        refId: combo.id,
+        title: combo.name,
+        subtitle: 'CROSS-SKILL COMBO',
+        description: combo.description,
+        cost,
+        rarity: 'legendary',
+        tags,
+      },
+    });
+  }
+
+  // 5. Tactical Hardpoint Modules (if slots remain)
+  if (!hardpointsFull) {
+    for (const hp of registry.getAllHardpoints()) {
+      if (ownedHardpoints.has(hp.id)) continue;
+      const cost = applyPriceModifiers(
+        hp.cost,
+        state.wave,
+        core,
+        'epic',
+        hp.tags,
+        equippedChipIds,
+      );
+      candidates.push({
+        weight: auxFull ? 10 : 8,
+        item: {
+          kind: 'hardpoint',
+          refId: hp.id,
+          title: hp.name,
+          subtitle: 'TACTICAL HARDPOINT',
+          description: hp.description,
+          cost,
+          rarity: 'epic',
+          tags: [...hp.tags],
+        },
+      });
+    }
+  }
+
+  // 6. Stat Mods (always available as fallback / scaling filler)
+  for (const mod of STAT_MOD_POOL) {
+    const cost = applyPriceModifiers(
+      mod.cost,
+      state.wave,
+      core,
+      mod.rarity,
+      mod.tags,
+      equippedChipIds,
+    );
+    candidates.push({
+      weight: auxFull ? 9 : 7,
+      item: {
+        kind: 'stat_mod',
+        refId: mod.refId,
+        title: mod.title,
+        subtitle: 'FIRMWARE OVERCLOCK',
+        description: mod.description,
+        cost,
+        rarity: mod.rarity,
+        tags: [...mod.tags],
+        statMod: { ...mod.statMod },
+      },
+    });
+  }
+
+  // Draw remaining slots without duplicates
+  let uidCounter = 0;
+  while (offerings.length < targetSlots) {
+    const filtered = candidates.filter((c) => !usedKeys.has(`${c.item.kind}:${c.item.refId}`));
+    if (filtered.length === 0) break;
+
+    const picked = prng.weightedPick(filtered);
+    if (!picked) break;
+
+    const key = `${picked.kind}:${picked.refId}`;
+    usedKeys.add(key);
+    uidCounter += 1;
+    offerings.push({
+      ...picked,
+      uid: `shop_w${state.wave}_${uidCounter}_${picked.refId}`,
+      locked: false,
+      purchased: false,
+    });
+  }
+
+  return offerings;
+}
+
+/** Free Lock toggle — unlocking always succeeds; locking enforces currentLockedCount < maxLocksAllowed */
+export function toggleLockShopItem(
+  items: readonly ShopItem[],
+  uid: string,
+  maxLocksAllowed?: number,
+): ShopItem[] {
+  const target = items.find((item) => item.uid === uid);
+  if (!target || target.purchased) return [...items];
+
+  // Unlocking an already-locked item always succeeds
+  if (target.locked) {
+    return items.map((item) => (item.uid === uid ? { ...item, locked: false } : item));
+  }
+
+  // Locking a new item checks against maxLocksAllowed when specified
+  if (maxLocksAllowed !== undefined) {
+    const currentLockedCount = items.reduce(
+      (acc, item) => acc + (item.locked && !item.purchased ? 1 : 0),
+      0,
+    );
+    if (currentLockedCount >= maxLocksAllowed) {
+      return [...items];
+    }
+  }
+
+  return items.map((item) => (item.uid === uid ? { ...item, locked: true } : item));
+}
+
+function countPurchasedChains(skill: EquippedSkillState): number {
+  let total = 0;
+  for (const stacks of Object.values(skill.chains)) {
+    if (stacks > 0) total += stacks;
+  }
+  return total;
+}
+
+/**
+ * Count all active tags from primary skill, aux skills, hardpoints, and tag-granting chips.
+ * Deep investment bonus: any equipped skill with >= 2 Chain cards purchased awards +1 bonus pip to its element.
+ */
+export function computeTagCounts(
+  primarySkill: EquippedSkillState,
+  auxSkills: readonly EquippedSkillState[],
+  hardpoints: readonly { id: string }[],
+  registry: ContentRegistry,
+  equippedChipIds: readonly string[] = [],
+): Partial<Record<SkillTag, number>> {
+  const counts: Partial<Record<SkillTag, number>> = {};
+
+  const addTags = (tags: readonly SkillTag[]) => {
+    for (const tag of tags) {
+      counts[tag] = (counts[tag] ?? 0) + 1;
+    }
+  };
+
+  const addSkillTags = (eq: EquippedSkillState) => {
+    const def = registry.getSkill(eq.skillId);
+    if (!def) return;
+    addTags(def.tags);
+    if (countPurchasedChains(eq) >= 2) {
+      counts[def.element] = (counts[def.element] ?? 0) + 1;
+    }
+  };
+
+  addSkillTags(primarySkill);
+  for (const aux of auxSkills) {
+    addSkillTags(aux);
+  }
+
+  for (const hp of hardpoints) {
+    const def = registry.getHardpoint(hp.id);
+    if (def) addTags(def.tags);
+  }
+
+  // DLC 1 Kelvin Synergy Bus chip counts as +1 [cryo] tag
+  if (equippedChipIds.includes('chip_cryo_bus_kelvin_sync')) {
+    counts.cryo = (counts.cryo ?? 0) + 1;
+  }
+
+  return counts;
+}
+
+function getTier(count: number): 0 | 2 | 3 | 4 {
+  if (count >= 4) return 4;
+  if (count >= 3) return 3;
+  if (count >= 2) return 2;
+  return 0;
+}
+
+/** Reachable Tag Synergy Milestones (2 / 3 / 4 tiers) across all 6 elements */
+export function computeTagSynergies(
+  tagCounts: Partial<Record<SkillTag, number>>,
+): TagSynergyBonuses {
+  const thermalCount = tagCounts.thermal ?? 0;
+  const voltaicCount = tagCounts.voltaic ?? 0;
+  const photonicCount = tagCounts.photonic ?? 0;
+  const kineticCount = tagCounts.kinetic ?? 0;
+  const gravitonCount = tagCounts.graviton ?? 0;
+  const cryoCount = tagCounts.cryo ?? 0;
+
+  const thermalTier = getTier(thermalCount);
+  const voltaicTier = getTier(voltaicCount);
+  const photonicTier = getTier(photonicCount);
+  const kineticTier = getTier(kineticCount);
+  const gravitonTier = getTier(gravitonCount);
+  const cryoTier = getTier(cryoCount);
+
+  const milestones: TagSynergyTierInfo[] = [
+    {
+      tag: 'thermal',
+      count: thermalCount,
+      tier: thermalTier,
+      summary:
+        thermalTier === 4
+          ? 'Burn Cap +12, Heal 5 HP on Burning kill'
+          : thermalTier === 3
+            ? 'Burn Cap +6, Heal 2 HP on Burning kill'
+            : thermalTier === 2
+              ? 'Burn Cap +3'
+              : 'Need 2 [Thermal]',
+    },
+    {
+      tag: 'voltaic',
+      count: voltaicCount,
+      tier: voltaicTier,
+      summary:
+        voltaicTier === 4
+          ? 'Chain Range +75%, Paralyze applies Vulnerable'
+          : voltaicTier === 3
+            ? 'Chain Range +40%, Paralyze applies Vulnerable'
+            : voltaicTier === 2
+              ? 'Chain Range +20%'
+              : 'Need 2 [Voltaic]',
+    },
+    {
+      tag: 'photonic',
+      count: photonicCount,
+      tier: photonicTier,
+      summary:
+        photonicTier === 4
+          ? 'Ignore 35% Res, +80% Crit Mult'
+          : photonicTier === 3
+            ? 'Ignore 20% Res, +45% Crit Mult'
+            : photonicTier === 2
+              ? 'Ignore 10% Res, +20% Crit Mult'
+              : 'Need 2 [Photonic]',
+    },
+    {
+      tag: 'kinetic',
+      count: kineticCount,
+      tier: kineticTier,
+      summary:
+        kineticTier === 4
+          ? '+100% Proj Speed, +30% DMG vs >70% HP'
+          : kineticTier === 3
+            ? '+50% Proj Speed, +30% DMG vs >70% HP'
+            : kineticTier === 2
+              ? '+25% Proj Speed'
+              : 'Need 2 [Kinetic]',
+    },
+    {
+      tag: 'graviton',
+      count: gravitonCount,
+      tier: gravitonTier,
+      summary:
+        gravitonTier === 4
+          ? 'Field Duration +5.0s, -25% Wall DMG from Field foes'
+          : gravitonTier === 3
+            ? 'Field Duration +3.0s, -25% Wall DMG from Field foes'
+            : gravitonTier === 2
+              ? 'Field Duration +1.5s'
+              : 'Need 2 [Graviton]',
+    },
+    {
+      tag: 'cryo',
+      count: cryoCount,
+      tier: cryoTier,
+      summary:
+        cryoTier === 4
+          ? '+25% Chill Slow, +65% Shatter DMG'
+          : cryoTier === 3
+            ? '+15% Chill Slow, +35% Shatter DMG'
+            : cryoTier === 2
+              ? '+10% Chill Slow, +15% Shatter DMG'
+              : 'Need 2 [Cryo]',
+    },
+  ];
+
+  return {
+    thermalBurnCapBonus: thermalTier === 4 ? 12 : thermalTier === 3 ? 6 : thermalTier === 2 ? 3 : 0,
+    thermalKillHeal: thermalTier === 4 ? 5 : thermalTier === 3 ? 2 : 0,
+    voltaicChainRangePct:
+      voltaicTier === 4 ? 0.75 : voltaicTier === 3 ? 0.4 : voltaicTier === 2 ? 0.2 : 0,
+    voltaicParalyzeVuln: voltaicTier >= 3,
+    photonicResPen:
+      photonicTier === 4 ? 0.35 : photonicTier === 3 ? 0.2 : photonicTier === 2 ? 0.1 : 0,
+    photonicCritMultBonus:
+      photonicTier === 4 ? 0.8 : photonicTier === 3 ? 0.45 : photonicTier === 2 ? 0.2 : 0,
+    kineticProjSpeedPct:
+      kineticTier === 4 ? 1.0 : kineticTier === 3 ? 0.5 : kineticTier === 2 ? 0.25 : 0,
+    kineticHighHpDmgPct: kineticTier >= 3 ? 0.3 : 0,
+    gravitonFieldDurationBonusSec:
+      gravitonTier === 4 ? 5.0 : gravitonTier === 3 ? 3.0 : gravitonTier === 2 ? 1.5 : 0,
+    gravitonFieldWallDmgReduction: gravitonTier >= 3 ? 0.25 : 0,
+    cryoChillSlowBonus:
+      cryoTier === 4 ? 0.25 : cryoTier === 3 ? 0.15 : cryoTier === 2 ? 0.1 : 0,
+    cryoShatterDmgPct:
+      cryoTier === 4 ? 0.65 : cryoTier === 3 ? 0.35 : cryoTier === 2 ? 0.15 : 0,
+    milestones,
+  };
+}

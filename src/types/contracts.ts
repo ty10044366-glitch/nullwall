@@ -1,0 +1,508 @@
+// ============================================================================
+// NULLWALL — Frozen Master Contracts (Phase 0)
+// Shared across agent-core-engine, agent-systems-data, agent-av-ui, agent-qa-sim
+// ============================================================================
+
+export const ARENA_WIDTH = 1000;
+export const ARENA_HEIGHT = 1400;
+export const FIREWALL_Y = 180;
+export const DANGER_ZONE_Y = 400;
+export const SPAWN_ZONE_Y = 1340;
+export const CHIP_MOTHERBOARD_MAX_TB = 24;
+export const FIRMWARE_MAX_STAT_BOOST = 0.25; // Hard cap +25% total base stat boost
+
+export type ElementType =
+  | 'kinetic'
+  | 'thermal'
+  | 'voltaic'
+  | 'photonic'
+  | 'graviton'
+  | 'cryo'; // DLC 1: Cryogenic Protocol
+
+export type SkillTag =
+  | ElementType
+  | 'projectile'
+  | 'area'
+  | 'beam'
+  | 'summon'
+  | 'field'
+  | 'dot'
+  | 'rapid'
+  | 'pierce'
+  | 'blast'
+  | 'chain'
+  | 'single';
+
+export type StatusEffectType =
+  | 'burn'
+  | 'slow'
+  | 'paralyze'
+  | 'shatter'
+  | 'vulnerable'
+  | 'vortex_pull'
+  | 'glitch_mark'
+  | 'chill' // DLC 1 Cryo
+  | 'frozen'; // DLC 1 Cryo
+
+export type EnemyArmorType =
+  | 'swarm_poly'
+  | 'armored_hex'
+  | 'phase_prism'
+  | 'fractal_regen'
+  | 'null_boss';
+
+export type ChipSocketType = 'CPU' | 'GPU' | 'RAM' | 'PSU' | 'BUS' | 'LIDAR';
+export type ChipRarity = 'common' | 'rare' | 'overclock';
+export type GameMode = 'campaign' | 'endless' | 'daily_base' | 'daily_open' | 'boss_rush';
+export type VisualThemeId = 'cyber_neon' | 'retro_crt' | 'outrun_sunset';
+export type LayoutMode = 'auto' | 'pc_landscape' | 'mobile_portrait';
+
+export const ELEMENT_COLORS: Record<ElementType, string> = {
+  kinetic: '#E2E8F0',
+  thermal: '#FF4D2E',
+  voltaic: '#00F0FF',
+  photonic: '#E026FF',
+  graviton: '#39FF88',
+  cryo: '#7DF9FF',
+};
+
+// Zero absolute immunity: strictly bounded [0.75, 1.35]
+export const ELEMENT_AFFINITY_MATRIX: Record<EnemyArmorType, Record<ElementType, number>> = {
+  swarm_poly: {
+    kinetic: 1.0,
+    thermal: 1.35,
+    voltaic: 1.15,
+    photonic: 1.0,
+    graviton: 1.25,
+    cryo: 1.15,
+  },
+  armored_hex: {
+    kinetic: 0.8,
+    thermal: 1.0,
+    voltaic: 1.35,
+    photonic: 1.1,
+    graviton: 1.0,
+    cryo: 1.15,
+  },
+  phase_prism: {
+    kinetic: 1.3,
+    thermal: 1.0,
+    voltaic: 0.85,
+    photonic: 0.75,
+    graviton: 1.35,
+    cryo: 0.85,
+  },
+  fractal_regen: {
+    kinetic: 1.0,
+    thermal: 1.35,
+    voltaic: 1.0,
+    photonic: 1.25,
+    graviton: 0.85,
+    cryo: 1.2,
+  },
+  null_boss: {
+    kinetic: 1.0,
+    thermal: 1.0,
+    voltaic: 1.0,
+    photonic: 1.0,
+    graviton: 1.0,
+    cryo: 1.0,
+  },
+};
+
+export interface CoreRuleModifiers {
+  baseAtk: number;
+  baseCritRate: number;
+  baseCritMult: number;
+  damageMultPerDistinctElement?: number;
+  cannotDirectCrit?: boolean;
+  critRateToDotMult?: boolean;
+  allHitsApplyBurn?: boolean;
+  voltaicDmgMult?: number;
+  bonusDmgPerEmptyAuxSlot?: number;
+  cdrPerEmptyAuxSlot?: number;
+  fieldEnemiesGainVulnerable?: boolean;
+  primaryRangeLimitY?: number;
+  shopPriceWaveInflation?: number;
+  dmgPctPer15Shards?: number;
+  beamFieldRefractBounces?: number;
+  areaRadiusMult?: number;
+  summonCapMult?: number;
+  summonInheritsAtkSpeedMult?: number;
+  primaryDisabled?: boolean;
+  thornsReflectArmorMult?: number;
+  farRangeDmgMult?: number; // Y > 700
+  // DLC 1 Cryo core modifiers
+  shatterExplosionMult?: number;
+  chillDecayMult?: number;
+  freezeDurationBonus?: number;
+  primaryFreezeChance?: number;
+  cryoShopDiscount?: number;
+}
+
+export interface GuardianCoreDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  dlcId?: string;
+  primaryWeaponId: string;
+  maxAuxSlots: number;
+  baseFirewallHp: number;
+  baseArmor: number;
+  hardpointSlots: number;
+  interestCapBonus: number;
+  overdrive: {
+    name: string;
+    description: string;
+    chargeRequired: number;
+    durationSec: number;
+    effectKey: string;
+  };
+  positiveRuleDesc: string;
+  negativeConstraintDesc: string;
+  unlockDesc: string;
+  forbiddenTags?: SkillTag[];
+  modifiers: CoreRuleModifiers;
+}
+
+export interface ChainCardDef {
+  id: string;
+  skillId: string;
+  name: string;
+  description: string;
+  tier: 1 | 2 | 3; // tier 3 = Keystone
+  isKeystone: boolean;
+  maxStacks: number;
+  baseCost: number;
+  effectKey: string;
+  params: Record<string, number>;
+}
+
+export interface SkillDef {
+  id: string;
+  name: string;
+  element: ElementType;
+  tags: SkillTag[];
+  dlcId?: string;
+  description: string;
+  baseDamage: number;
+  atkScale: number;
+  cooldownSec: number;
+  projectileSpeed: number;
+  radius: number;
+  pierce: number;
+  projectileCount: number;
+  durationSec: number;
+  chainCount: number;
+  statusApplied?: StatusEffectType;
+  statusChance?: number;
+  shopCost: number;
+  chains: ChainCardDef[];
+}
+
+export interface ComboCardDef {
+  id: string;
+  name: string;
+  skillA: string;
+  skillB: string;
+  dlcId?: string;
+  description: string;
+  cost: number;
+  effectKey: string;
+  params: Record<string, number>;
+}
+
+export interface HardpointModuleDef {
+  id: string;
+  name: string;
+  description: string;
+  cost: number;
+  cooldownSec: number;
+  effectKey: string;
+  tags: SkillTag[];
+  params: Record<string, number>;
+}
+
+export interface AdaptiveChipDef {
+  id: string;
+  name: string;
+  socket: ChipSocketType;
+  computeCostTB: number;
+  rarity: ChipRarity;
+  dlcId?: string;
+  description: string;
+  craftCostFlux: number;
+  unlockHint: string;
+  effectKey: string;
+  params: Record<string, number>;
+}
+
+export interface FirmwareNodeDef {
+  id: string;
+  name: string;
+  branch: 'offense' | 'defense' | 'economy' | 'utility';
+  maxLevel: number;
+  costPerLevel: number;
+  statKey:
+    | 'atkPct'
+    | 'hpPct'
+    | 'startingShards'
+    | 'freeRerollsPerRun'
+    | 'freeLocksBonus'
+    | 'chipCapacityBonus'
+    | 'overdriveGainPct'
+    | 'shardDropPct';
+  valuePerLevel: number;
+  description: string;
+}
+
+export interface StageDef {
+  id: number;
+  sector: number;
+  stageInSector: number;
+  name: string;
+  sectorName: string;
+  dlcId?: string;
+  totalWaves: number;
+  hpMultiplier: number;
+  speedMultiplier: number;
+  primaryArmors: EnemyArmorType[];
+  bossId: string;
+  mutatorDesc: string;
+}
+
+export interface BossDef {
+  id: string;
+  name: string;
+  sector: number;
+  dlcId?: string;
+  baseHp: number;
+  radius: number;
+  speed: number;
+  mechanicKey: 'hex_shields' | 'prism_crystals' | 'fractal_split' | 'null_seraph' | 'vanguard_core' | 'cryo_leviathan';
+  description: string;
+}
+
+export interface ShopItem {
+  uid: string;
+  kind: 'skill_new' | 'skill_upgrade' | 'chain' | 'combo' | 'hardpoint' | 'stat_mod';
+  refId: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  cost: number;
+  rarity: 'common' | 'rare' | 'epic' | 'legendary';
+  tags: SkillTag[];
+  locked: boolean;
+  purchased: boolean;
+  statMod?: {
+    stat: 'atkPct' | 'critRate' | 'critMult' | 'armorPen' | 'cdrPct' | 'firewallHeal' | 'maxHp';
+    value: number;
+  };
+}
+
+export interface EquippedSkillState {
+  skillId: string;
+  level: number; // 1..5
+  chains: Record<string, number>; // chainId -> stacks
+  cooldownTimer: number;
+  totalDamageDealt: number;
+}
+
+export interface StatusInstance {
+  type: StatusEffectType;
+  stacks: number;
+  remainingSec: number;
+  sourceDps: number;
+}
+
+export interface EnemyEntity {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  sides: number; // 3=triangle, 4=square, 5=pentagon, 6=hex, 8=boss
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damageToWall: number;
+  shardValue: number;
+  armorType: EnemyArmorType;
+  isElite: boolean;
+  isBoss: boolean;
+  bossId?: string;
+  bossPhase: number;
+  bossShieldSegments: number; // HEX-AEGIS COLOSSUS
+  bossMechanicTimer: number;
+  paralyzeImmunitySec: number;
+  hitFlashSec: number;
+  statuses: Partial<Record<StatusEffectType, StatusInstance>>;
+  alive: boolean;
+}
+
+export interface ProjectileEntity {
+  id: number;
+  skillId: string;
+  element: ElementType;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  pierceLeft: number;
+  hitIds: Set<number>;
+  ttlSec: number;
+  homingTargetId: number | null;
+  isSubProjectile: boolean;
+  splitDepth: number;
+  bounceLeft: number;
+  isCrit: boolean;
+  alive: boolean;
+}
+
+export interface FieldEntity {
+  id: number;
+  skillId: string;
+  element: ElementType;
+  kind: 'stasis' | 'vortex' | 'scorch' | 'saw' | 'frost_zone';
+  x: number;
+  y: number;
+  vy: number;
+  radius: number;
+  dps: number;
+  pullStrength: number;
+  slowAmount: number;
+  remainingSec: number;
+  tickTimer: number;
+  hitCounter: number;
+  alive: boolean;
+}
+
+export interface BeamVisual {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  width: number;
+  ttlSec: number;
+  maxTtlSec: number;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  size: number;
+  ttlSec: number;
+  maxTtlSec: number;
+  isCrit: boolean;
+}
+
+export interface ParticleEvent {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+  size: number;
+  ttlSec: number;
+  maxTtlSec: number;
+  ring?: boolean;
+}
+
+export interface AudioEvent {
+  kind: 'fire' | 'hit' | 'crit' | 'combo' | 'overdrive' | 'wall_hit' | 'wave_clear' | 'boss_warn' | 'shop_buy';
+  element?: ElementType;
+  intensity?: number;
+}
+
+export interface RunStats {
+  totalDamage: number;
+  totalKills: number;
+  combosTriggered: number;
+  burnDamage: number;
+  shardsEarned: number;
+  maxShardsHeld: number;
+  firewallMinHpRatio: number;
+  elapsedSec: number;
+  highestWave: number;
+}
+
+export interface RunConfig {
+  coreId: string;
+  stageId: number;
+  mode: GameMode;
+  threatLevel: number; // 0..5
+  seed: number;
+  equippedChipIds: string[];
+  firmwareLevels: Record<string, number>;
+  enabledDlcIds: string[];
+}
+
+export interface EntitlementState {
+  cryogenicProtocol: boolean;
+  neonSupporterPack: boolean;
+}
+
+export interface PlayerSaveData {
+  version: number;
+  neuralEnergy: number;
+  siliconFlux: number;
+  firmwareLevels: Record<string, number>;
+  unlockedCoreIds: string[];
+  unlockedChipIds: string[];
+  equippedChipIds: string[];
+  clearedStageIds: number[];
+  highestEndlessWave: number;
+  selectedTheme: VisualThemeId;
+  layoutMode: LayoutMode;
+  dailyScoresBase: Array<{ date: string; score: number; wave: number; coreId: string; buildCode: string }>;
+  dailyScoresOpen: Array<{ date: string; score: number; wave: number; coreId: string; buildCode: string }>;
+  entitlements: EntitlementState;
+  signature: string;
+}
+
+export interface GameSnapshot {
+  phase: 'combat' | 'shop' | 'victory' | 'defeat';
+  wave: number;
+  totalWaves: number;
+  waveTimerSec: number;
+  waveDurationSec: number;
+  firewallHp: number;
+  firewallMaxHp: number;
+  shards: number;
+  overdriveCharge: number;
+  overdriveActiveSec: number;
+  priorityTargetId: number | null;
+  mutedAuxSlotIndex: number; // NULL SERAPH boss mechanic (-1 if none)
+  coreId: string;
+  primarySkill: EquippedSkillState;
+  auxSkills: EquippedSkillState[];
+  activeCombos: string[];
+  hardpoints: Array<{ id: string; cooldownLeft: number; maxCooldown: number }>;
+  tagCounts: Partial<Record<SkillTag, number>>;
+  enemies: EnemyEntity[];
+  projectiles: ProjectileEntity[];
+  fields: FieldEntity[];
+  beams: BeamVisual[];
+  floatingTexts: FloatingText[];
+  particles: ParticleEvent[];
+  audioQueue: AudioEvent[];
+  shopItems: ShopItem[];
+  shopRerollCount: number;
+  shopRerollCost: number;
+  freeRerollsLeft: number;
+  maxLocksAllowed: number;
+  interestCap: number;
+  lastInterestEarned: number;
+  hitStopSec: number;
+  screenShake: number;
+  activeMutator: string | null;
+  stats: RunStats;
+  enemyDensityRatio: number; // 0..1 for adaptive 4-stem Synthwave
+}

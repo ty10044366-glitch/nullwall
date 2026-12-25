@@ -1,0 +1,21 @@
+{
+  "name": "nullwall",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "NULLWALL — Zero-Gacha, Zero-Ads, Zero-Stamina, Zero-P2W Neon Cyberpunk Hybrid Roguelike Tower Defense",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "sim:balance": "npx tsx sim/monteCarloBalance.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6",
+    "vitest": "^2.1.8"
+  }
+}
