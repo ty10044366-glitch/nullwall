@@ -76,6 +76,51 @@ export const ELEMENT_GLYPHS: Record<ElementType, string> = {
   cryo: '❄',
 };
 
+export const SKILL_ICONS: Record<string, string> = {
+  autocannon: '🔫',
+  phantom_dart: '🪃',
+  siege_mortar: '💣',
+  napalm_missile: '🔥',
+  blaze_saw: '☸',
+  arc_orb: '⚡',
+  bounce_capacitor: '🔋',
+  pulse_beam: '🔦',
+  focus_lance: '🎯',
+  stasis_field: '🌀',
+  vortex_well: '🕳',
+  matrix_drone: '🛸',
+  cryo_lance: '❄',
+  frost_nova_mortar: '🧊',
+  glacial_prism: '💎',
+  permafrost_zone: '🌨',
+};
+
+export const SKILL_ZH_NAMES: Record<string, string> = {
+  autocannon: '機砲',
+  phantom_dart: '幻影鏢',
+  siege_mortar: '迫擊砲',
+  napalm_missile: '烈焰彈',
+  blaze_saw: '烈焰輪',
+  arc_orb: '雷球',
+  bounce_capacitor: '電漿彈',
+  pulse_beam: '脈衝束',
+  focus_lance: '聚焦砲',
+  stasis_field: '靜滯場',
+  vortex_well: '黑洞井',
+  matrix_drone: '無人機',
+  cryo_lance: '冰矛',
+  frost_nova_mortar: '冰霜砲',
+  glacial_prism: '冰稜鏡',
+  permafrost_zone: '永凍域',
+};
+
+/** Unified [skill_icon+skill] formatter mandated across all UI/shop/combat text */
+export function formatSkillBadge(skillId: string, fallbackName?: string): string {
+  const icon = SKILL_ICONS[skillId] ?? '◈';
+  const name = SKILL_ZH_NAMES[skillId] ?? fallbackName ?? skillId;
+  return `[${icon} ${name}]`;
+}
+
 // Validated >= 6.5:1 UI contrast palettes on #0B0F19 across 4 colorblind presets (Spec v1.3 §3.2)
 export const CVD_ELEMENT_PALETTES: Record<ColorblindPreset, Record<ElementType, string>> = {
   normal: {
@@ -184,6 +229,10 @@ export interface CoreRuleModifiers {
   freezeDurationBonus?: number;
   primaryFreezeChance?: number;
   cryoShopDiscount?: number;
+  // v2.0 Non-inflationary economy modifiers
+  shopDiscountPct?: number;
+  freeRerollsPerWave?: number;
+  noEarlyClearBonus?: boolean;
 }
 
 export interface GuardianCoreDef {
@@ -396,6 +445,8 @@ export interface ProjectileEntity {
   element: ElementType;
   x: number;
   y: number;
+  prevX?: number;
+  prevY?: number;
   vx: number;
   vy: number;
   radius: number;
@@ -521,6 +572,11 @@ export interface GameSnapshot {
   totalWaves: number;
   waveTimerSec: number;
   waveDurationSec: number;
+  waveTotalEnemies: number;
+  waveSpawnedEnemies: number;
+  waveRemainingEnemies: number;
+  carryOverEnemies: number;
+  lastEarlyClearBonus: number;
   firewallHp: number;
   firewallMaxHp: number;
   shards: number;

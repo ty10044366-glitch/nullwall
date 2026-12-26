@@ -2,49 +2,49 @@
 
 - **Total Analytical Monte-Carlo Runs**: 10,000 (~833–834 runs per core across 12 Guardian Cores)
 - **Benchmark Stage**: Stage 1 — 1-1 Ingress Gate (20 Waves, Armors: swarm_poly)
-- **Simulation Runtime**: 7.51s (10,000 analytical runs) + 9.97s (24 live spatial `CombatEngine` runs @ `dt=0.033s`)
+- **Simulation Runtime**: 7.32s (10,000 analytical runs) + 3.99s (24 live spatial `CombatEngine` runs @ `dt=0.033s`)
 - **NaN / Crash Count**: **0** (10,000-run sim) | **0** (live `CombatEngine` audit)
-- **Base Median Win Rate (8 Cores)**: **96.22%**
-- **DLC 1 Median Win Rate (4 Cores)**: **98.44%**
-- **Horizontal DLC Parity Delta**: **+2.22%** (Target: within ±8.0%) — **PASS**
+- **Base Median Win Rate (8 Cores)**: **89.98%**
+- **DLC 1 Median Win Rate (4 Cores)**: **96.70%**
+- **Horizontal DLC Parity Delta**: **+6.72%** (Target: within ±8.0%) — **PASS**
 
 ## Per-Core 10,000-Run Monte-Carlo Summary
 
 | Core | Pool | Runs | Win Rate | Median Wave | Mean Wave | Avg DPS | Avg Combos | NaN/Crash |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| AEGIS-01 (`aegis_01`) | Base | 834 | 99.6% | 20.0 | 19.98 | 18,761 | 0.68 | 0 |
-| PYROCLAST-X (`pyroclast_x`) | Base | 834 | 89.4% | 20.0 | 19.55 | 17,918 | 0.67 | 0 |
-| MONOLITH-1 (`monolith_1`) | Base | 834 | 73.5% | 20.0 | 18.93 | 16,761 | 0.00 | 0 |
-| SINGULARITY-9 (`singularity_9`) | Base | 834 | 100.0% | 20.0 | 20.00 | 18,795 | 0.92 | 0 |
-| BROKER-77 (`broker_77`) | Base | 833 | 100.0% | 20.0 | 20.00 | 18,795 | 0.57 | 0 |
-| PRISM-ARC (`prism_arc`) | Base | 833 | 92.8% | 20.0 | 19.68 | 18,169 | 0.82 | 0 |
-| SWARMHOST-7 (`swarmhost_7`) | Base | 833 | 99.9% | 20.0 | 19.99 | 18,783 | 0.69 | 0 |
-| BASTION-ZERO (`bastion_zero`) | Base | 833 | 83.8% | 20.0 | 19.29 | 17,356 | 0.78 | 0 |
-| GLACIER-0 (`glacier_0`) | DLC 1 | 833 | 100.0% | 20.0 | 20.00 | 18,795 | 0.90 | 0 |
-| SHATTERPOINT (`shatterpoint`) | DLC 1 | 833 | 98.7% | 20.0 | 19.94 | 18,679 | 0.89 | 0 |
-| PERMAFROST-V (`permafrost_v`) | DLC 1 | 833 | 89.9% | 20.0 | 19.52 | 17,851 | 0.88 | 0 |
-| ABSOLUTE-ZERO (`absolute_zero`) | DLC 1 | 833 | 98.2% | 20.0 | 19.93 | 18,665 | 0.90 | 0 |
+| AEGIS-01 (`aegis_01`) | Base | 834 | 99.3% | 20.0 | 19.96 | 18,726 | 0.64 | 0 |
+| PYROCLAST-X (`pyroclast_x`) | Base | 834 | 85.4% | 20.0 | 19.34 | 17,508 | 0.61 | 0 |
+| MONOLITH-1 (`monolith_1`) | Base | 834 | 72.1% | 20.0 | 18.82 | 16,569 | 0.00 | 0 |
+| SINGULARITY-9 (`singularity_9`) | Base | 834 | 100.0% | 20.0 | 20.00 | 18,795 | 0.90 | 0 |
+| BROKER-77 (`broker_77`) | Base | 833 | 89.4% | 20.0 | 19.47 | 17,773 | 0.50 | 0 |
+| PRISM-ARC (`prism_arc`) | Base | 833 | 90.5% | 20.0 | 19.58 | 17,976 | 0.79 | 0 |
+| SWARMHOST-7 (`swarmhost_7`) | Base | 833 | 99.6% | 20.0 | 19.98 | 18,760 | 0.67 | 0 |
+| BASTION-ZERO (`bastion_zero`) | Base | 833 | 79.0% | 20.0 | 19.00 | 16,789 | 0.73 | 0 |
+| GLACIER-0 (`glacier_0`) | DLC 1 | 833 | 100.0% | 20.0 | 20.00 | 18,795 | 0.87 | 0 |
+| SHATTERPOINT (`shatterpoint`) | DLC 1 | 833 | 97.4% | 20.0 | 19.88 | 18,559 | 0.87 | 0 |
+| PERMAFROST-V (`permafrost_v`) | DLC 1 | 833 | 84.6% | 20.0 | 19.24 | 17,325 | 0.78 | 0 |
+| ABSOLUTE-ZERO (`absolute_zero`) | DLC 1 | 833 | 96.0% | 20.0 | 19.84 | 18,483 | 0.96 | 0 |
 
 ## Live Spatial `CombatEngine` Audit (dt = 0.033s, Stage 1-1)
 
 | Core | Runs | Wins | Avg Wave | Avg DPS | NaN/Crash |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `aegis_01` | 2 | 2/2 | 20.0 | 20,154 | 0 |
-| `pyroclast_x` | 2 | 2/2 | 20.0 | 22,799 | 0 |
-| `monolith_1` | 2 | 0/2 | 9.5 | 3,453 | 0 |
-| `singularity_9` | 2 | 2/2 | 20.0 | 19,741 | 0 |
-| `broker_77` | 2 | 2/2 | 20.0 | 27,507 | 0 |
-| `prism_arc` | 2 | 2/2 | 20.0 | 19,068 | 0 |
-| `swarmhost_7` | 2 | 1/2 | 13.5 | 11,406 | 0 |
-| `bastion_zero` | 2 | 1/2 | 17.0 | 12,490 | 0 |
-| `glacier_0` | 2 | 2/2 | 20.0 | 20,752 | 0 |
-| `shatterpoint` | 2 | 0/2 | 4.5 | 644 | 0 |
-| `permafrost_v` | 2 | 1/2 | 13.0 | 9,496 | 0 |
-| `absolute_zero` | 2 | 2/2 | 20.0 | 19,680 | 0 |
+| `aegis_01` | 2 | 1/2 | 14.5 | 4,044 | 0 |
+| `pyroclast_x` | 2 | 1/2 | 16.0 | 4,344 | 0 |
+| `monolith_1` | 2 | 0/2 | 14.5 | 4,673 | 0 |
+| `singularity_9` | 2 | 1/2 | 13.5 | 3,207 | 0 |
+| `broker_77` | 2 | 0/2 | 6.5 | 561 | 0 |
+| `prism_arc` | 2 | 0/2 | 6.0 | 403 | 0 |
+| `swarmhost_7` | 2 | 2/2 | 20.0 | 6,684 | 0 |
+| `bastion_zero` | 2 | 0/2 | 7.5 | 698 | 0 |
+| `glacier_0` | 2 | 0/2 | 7.5 | 643 | 0 |
+| `shatterpoint` | 2 | 0/2 | 6.5 | 456 | 0 |
+| `permafrost_v` | 2 | 1/2 | 11.5 | 2,740 | 0 |
+| `absolute_zero` | 2 | 1/2 | 15.0 | 3,395 | 0 |
 
 ## Outlier & Balance Notes
 
-- **MONOLITH-1** (`monolith_1`): 73.5% win rate (-24.9% vs overall median 98.4%).
+- **MONOLITH-1** (`monolith_1`): 72.1% win rate (-21.2% vs overall median 93.3%).
 
 ## Raw JSON Summary
 
@@ -53,13 +53,13 @@
   "totalRuns": 10000,
   "stageId": 1,
   "stageName": "1-1 Ingress Gate",
-  "simElapsedSec": 7.51,
-  "liveAuditElapsedSec": 9.97,
+  "simElapsedSec": 7.32,
+  "liveAuditElapsedSec": 3.99,
   "totalNanOrCrash": 0,
   "liveAuditCrashes": 0,
-  "baseMedianWinRatePct": 96.22,
-  "dlcMedianWinRatePct": 98.44,
-  "horizontalParityDeltaPct": 2.22,
+  "baseMedianWinRatePct": 89.98,
+  "dlcMedianWinRatePct": 96.7,
+  "horizontalParityDeltaPct": 6.72,
   "parityTargetPct": 8,
   "parityPassed": true,
   "stabilityPassed": true,
@@ -67,8 +67,8 @@
     {
       "coreId": "monolith_1",
       "coreName": "MONOLITH-1",
-      "winRatePct": 73.5,
-      "deltaFromMedianPct": -24.94
+      "winRatePct": 72.06,
+      "deltaFromMedianPct": -21.21
     }
   ],
   "cores": [
@@ -77,12 +77,12 @@
       "coreName": "AEGIS-01",
       "pool": "Base",
       "runs": 834,
-      "wins": 831,
-      "winRatePct": 99.64028776978418,
+      "wins": 828,
+      "winRatePct": 99.28057553956835,
       "medianWave": 20,
-      "meanWave": 19.98201438848921,
-      "avgDps": 18760.72011873739,
-      "avgCombos": 0.6750599520383693,
+      "meanWave": 19.964028776978417,
+      "avgDps": 18725.673267539056,
+      "avgCombos": 0.6402877697841727,
       "nanOrCrashCount": 0
     },
     {
@@ -90,12 +90,12 @@
       "coreName": "PYROCLAST-X",
       "pool": "Base",
       "runs": 834,
-      "wins": 746,
-      "winRatePct": 89.44844124700239,
+      "wins": 712,
+      "winRatePct": 85.37170263788968,
       "medianWave": 20,
-      "meanWave": 19.54916067146283,
-      "avgDps": 17917.672655175447,
-      "avgCombos": 0.6654676258992805,
+      "meanWave": 19.339328537170264,
+      "avgDps": 17507.985441597342,
+      "avgCombos": 0.6067146282973621,
       "nanOrCrashCount": 0
     },
     {
@@ -103,11 +103,11 @@
       "coreName": "MONOLITH-1",
       "pool": "Base",
       "runs": 834,
-      "wins": 613,
-      "winRatePct": 73.50119904076739,
+      "wins": 601,
+      "winRatePct": 72.06235011990407,
       "medianWave": 20,
-      "meanWave": 18.93285371702638,
-      "avgDps": 16760.87546500194,
+      "meanWave": 18.822541966426858,
+      "avgDps": 16568.76284636856,
       "avgCombos": 0,
       "nanOrCrashCount": 0
     },
@@ -121,7 +121,7 @@
       "medianWave": 20,
       "meanWave": 20,
       "avgDps": 18795.059741731828,
-      "avgCombos": 0.920863309352518,
+      "avgCombos": 0.8980815347721822,
       "nanOrCrashCount": 0
     },
     {
@@ -129,12 +129,12 @@
       "coreName": "BROKER-77",
       "pool": "Base",
       "runs": 833,
-      "wins": 833,
-      "winRatePct": 100,
+      "wins": 745,
+      "winRatePct": 89.4357743097239,
       "medianWave": 20,
-      "meanWave": 20,
-      "avgDps": 18795.059741731828,
-      "avgCombos": 0.5738295318127251,
+      "meanWave": 19.46938775510204,
+      "avgDps": 17773.144286887644,
+      "avgCombos": 0.49939975990396157,
       "nanOrCrashCount": 0
     },
     {
@@ -142,12 +142,12 @@
       "coreName": "PRISM-ARC",
       "pool": "Base",
       "runs": 833,
-      "wins": 773,
-      "winRatePct": 92.79711884753901,
+      "wins": 754,
+      "winRatePct": 90.51620648259305,
       "medianWave": 20,
-      "meanWave": 19.67827130852341,
-      "avgDps": 18169.3344181463,
-      "avgCombos": 0.8187274909963985,
+      "meanWave": 19.578631452581032,
+      "avgDps": 17976.048932536956,
+      "avgCombos": 0.7887154861944778,
       "nanOrCrashCount": 0
     },
     {
@@ -155,12 +155,12 @@
       "coreName": "SWARMHOST-7",
       "pool": "Base",
       "runs": 833,
-      "wins": 832,
-      "winRatePct": 99.87995198079231,
+      "wins": 830,
+      "winRatePct": 99.63985594237695,
       "medianWave": 20,
-      "meanWave": 19.993997599039616,
-      "avgDps": 18783.03067610519,
-      "avgCombos": 0.6914765906362546,
+      "meanWave": 19.98199279711885,
+      "avgDps": 18759.583044969582,
+      "avgCombos": 0.6698679471788715,
       "nanOrCrashCount": 0
     },
     {
@@ -168,12 +168,12 @@
       "coreName": "BASTION-ZERO",
       "pool": "Base",
       "runs": 833,
-      "wins": 698,
-      "winRatePct": 83.79351740696278,
+      "wins": 658,
+      "winRatePct": 78.99159663865547,
       "medianWave": 20,
-      "meanWave": 19.292917166866747,
-      "avgDps": 17356.41583253271,
-      "avgCombos": 0.78031212484994,
+      "meanWave": 19.00360144057623,
+      "avgDps": 16788.664175048056,
+      "avgCombos": 0.7334933973589436,
       "nanOrCrashCount": 0
     },
     {
@@ -186,7 +186,7 @@
       "medianWave": 20,
       "meanWave": 20,
       "avgDps": 18795.059741731828,
-      "avgCombos": 0.8967587034813925,
+      "avgCombos": 0.8727490996398559,
       "nanOrCrashCount": 0
     },
     {
@@ -194,12 +194,12 @@
       "coreName": "SHATTERPOINT",
       "pool": "DLC 1",
       "runs": 833,
-      "wins": 822,
-      "winRatePct": 98.67947178871549,
+      "wins": 811,
+      "winRatePct": 97.35894357743096,
       "medianWave": 20,
-      "meanWave": 19.93997599039616,
-      "avgDps": 18679.31368771845,
-      "avgCombos": 0.885954381752701,
+      "meanWave": 19.87875150060024,
+      "avgDps": 18559.481840118497,
+      "avgCombos": 0.8727490996398559,
       "nanOrCrashCount": 0
     },
     {
@@ -207,12 +207,12 @@
       "coreName": "PERMAFROST-V",
       "pool": "DLC 1",
       "runs": 833,
-      "wins": 749,
-      "winRatePct": 89.91596638655463,
+      "wins": 705,
+      "winRatePct": 84.63385354141657,
       "medianWave": 20,
-      "meanWave": 19.516206482593038,
-      "avgDps": 17850.887359452703,
-      "avgCombos": 0.8847539015606243,
+      "meanWave": 19.237695078031212,
+      "avgDps": 17324.58511657878,
+      "avgCombos": 0.7815126050420168,
       "nanOrCrashCount": 0
     },
     {
@@ -220,12 +220,12 @@
       "coreName": "ABSOLUTE-ZERO",
       "pool": "DLC 1",
       "runs": 833,
-      "wins": 818,
-      "winRatePct": 98.19927971188476,
+      "wins": 800,
+      "winRatePct": 96.03841536614645,
       "medianWave": 20,
-      "meanWave": 19.932773109243698,
-      "avgDps": 18664.815542659566,
-      "avgCombos": 0.9027611044417767,
+      "meanWave": 19.839135654261703,
+      "avgDps": 18483.331309991027,
+      "avgCombos": 0.963985594237695,
       "nanOrCrashCount": 0
     }
   ],
@@ -233,97 +233,97 @@
     {
       "coreId": "aegis_01",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 20154.04555925353,
+      "wins": 1,
+      "avgWave": 14.5,
+      "avgDps": 4043.5003096420755,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "pyroclast_x",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 22798.540128424873,
+      "wins": 1,
+      "avgWave": 16,
+      "avgDps": 4344.266253227317,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "monolith_1",
       "runs": 2,
       "wins": 0,
-      "avgWave": 9.5,
-      "avgDps": 3452.541915352925,
+      "avgWave": 14.5,
+      "avgDps": 4673.100918314331,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "singularity_9",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 19741.421720280065,
+      "wins": 1,
+      "avgWave": 13.5,
+      "avgDps": 3207.1328804881173,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "broker_77",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 27506.581056482813,
+      "wins": 0,
+      "avgWave": 6.5,
+      "avgDps": 560.8125715095396,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "prism_arc",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 19068.201023400034,
+      "wins": 0,
+      "avgWave": 6,
+      "avgDps": 403.22891551921464,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "swarmhost_7",
       "runs": 2,
-      "wins": 1,
-      "avgWave": 13.5,
-      "avgDps": 11405.808947301774,
+      "wins": 2,
+      "avgWave": 20,
+      "avgDps": 6684.257427802804,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "bastion_zero",
       "runs": 2,
-      "wins": 1,
-      "avgWave": 17,
-      "avgDps": 12489.57134242406,
+      "wins": 0,
+      "avgWave": 7.5,
+      "avgDps": 698.2946566210653,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "glacier_0",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 20751.5536908485,
+      "wins": 0,
+      "avgWave": 7.5,
+      "avgDps": 642.7726181529176,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "shatterpoint",
       "runs": 2,
       "wins": 0,
-      "avgWave": 4.5,
-      "avgDps": 644.324458732297,
+      "avgWave": 6.5,
+      "avgDps": 456.29397562118396,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "permafrost_v",
       "runs": 2,
       "wins": 1,
-      "avgWave": 13,
-      "avgDps": 9496.295418419542,
+      "avgWave": 11.5,
+      "avgDps": 2739.745268075178,
       "nanOrCrashCount": 0
     },
     {
       "coreId": "absolute_zero",
       "runs": 2,
-      "wins": 2,
-      "avgWave": 20,
-      "avgDps": 19680.471501387183,
+      "wins": 1,
+      "avgWave": 15,
+      "avgDps": 3394.7446373020875,
       "nanOrCrashCount": 0
     }
   ]

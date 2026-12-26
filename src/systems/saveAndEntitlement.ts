@@ -385,24 +385,12 @@ export function sanitizeLoadoutForEntitlements(
     }
   }
 
-  // Deduplicate by socket, keeping the most recently listed valid chip per socket
-  const lastIndexBySocket = new Map<ChipSocketType, number>();
-  for (let i = 0; i < entitledValidChips.length; i++) {
-    const entry = entitledValidChips[i];
-    if (entry) {
-      lastIndexBySocket.set(entry.socket, i);
-    }
-  }
-
-  const uniqueSocketChips = entitledValidChips.filter(
-    (entry, idx) => lastIndexBySocket.get(entry.socket) === idx,
-  );
-
-  // Enforce strict <= effectiveMaxTB (<= 24 TB), keeping the most recently listed chips first
+  // v2.0 Socket-free duplicate stacking: preserve all entitled chips (including duplicates)
+  // while strictly enforcing <= effectiveMaxTB (<= 24 TB), keeping most recently added chips first.
   const keptReversed: string[] = [];
   let usedTB = 0;
-  for (let i = uniqueSocketChips.length - 1; i >= 0; i--) {
-    const entry = uniqueSocketChips[i];
+  for (let i = entitledValidChips.length - 1; i >= 0; i--) {
+    const entry = entitledValidChips[i];
     if (!entry) continue;
     if (usedTB + entry.costTB <= effectiveMaxTB) {
       keptReversed.push(entry.id);

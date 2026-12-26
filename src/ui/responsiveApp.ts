@@ -13,9 +13,11 @@ import {
   canEquipChip,
   computeFirmwareBonuses,
   computeUsedComputeTB,
+  countEquippedChip,
   craftChipDeterministic,
   salvageChip,
 } from '../systems/chipMotherboard.ts';
+import { formatSemanticRichText } from './semanticText.ts';
 import { ContentRegistry } from '../systems/contentRegistry.ts';
 import {
   createDefaultSaveData,
@@ -33,6 +35,7 @@ import {
   CHIP_MOTHERBOARD_MAX_TB,
   ELEMENT_COLORS,
   FIRMWARE_MAX_STAT_BOOST,
+  formatSkillBadge,
   type AdaptiveChipDef,
   type ChipSocketType,
   type ElementType,
@@ -117,7 +120,7 @@ export class NullwallApp {
   private lastFrameMs = 0;
   private lastHudSyncMs = 0;
   private paused = false;
-  private gameSpeed: 1 | 2 = 1;
+  private gameSpeed: 1 | 2 | 4 = 1;
   private screenShakeEnabled = true;
   private hitStopFlashEnabled = true;
   private reducedMotion = false;
@@ -339,24 +342,23 @@ export class NullwallApp {
           <div class="nw-hub-inner">
             <section class="nw-hero">
               <h1 class="nw-hero-logo">N U L L // W A L L</h1>
-              <p class="nw-hero-sub">Minimalist Neon Cyberpunk Hybrid Roguelike Tower Defense · Unified 1000×1400 Arena</p>
               <div class="nw-four-zero-bar">
-                <span>✦ FOUR-ZERO PROMISE:</span>
-                <span>ZERO GACHA</span>
+                <span>✦ 四零承諾</span>
+                <span>零抽卡</span>
                 <span>·</span>
-                <span>ZERO ADS</span>
+                <span>零廣告</span>
                 <span>·</span>
-                <span>ZERO STAMINA</span>
+                <span>零體力</span>
                 <span>·</span>
-                <span>ZERO P2W</span>
+                <span>零數值付費</span>
               </div>
             </section>
 
             <nav class="nw-nav-tabs">
-              <button class="nw-nav-tab ${this.hubTab === 'deploy' ? 'active' : ''}" data-action="hub-tab" data-tab="deploy">01 // DEPLOY</button>
-              <button class="nw-nav-tab ${this.hubTab === 'cores' ? 'active' : ''}" data-action="hub-tab" data-tab="cores">02 // GUARDIAN CORES</button>
-              <button class="nw-nav-tab ${this.hubTab === 'workshop' ? 'active' : ''}" data-action="hub-tab" data-tab="workshop">03 // CHIP & FIRMWARE</button>
-              <button class="nw-nav-tab ${this.hubTab === 'store' ? 'active' : ''}" data-action="hub-tab" data-tab="store">04 // DLC & THEMES</button>
+              <button class="nw-nav-tab ${this.hubTab === 'deploy' ? 'active' : ''}" data-action="hub-tab" data-tab="deploy">01 部署</button>
+              <button class="nw-nav-tab ${this.hubTab === 'cores' ? 'active' : ''}" data-action="hub-tab" data-tab="cores">02 核心</button>
+              <button class="nw-nav-tab ${this.hubTab === 'workshop' ? 'active' : ''}" data-action="hub-tab" data-tab="workshop">03 插件／韌體</button>
+              <button class="nw-nav-tab ${this.hubTab === 'store' ? 'active' : ''}" data-action="hub-tab" data-tab="store">04 擴充／設定</button>
             </nav>
 
             ${bodyHtml}
@@ -616,93 +618,88 @@ export class NullwallApp {
     const subHeader = `
       <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
         <button class="nw-btn ${this.workshopSubTab === 'motherboard' ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="workshop-sub" data-sub="motherboard">
-          6-SOCKET CHIP MOTHERBOARD (${computeUsedComputeTB(activeChips, (id) => this.activeRegistry.getChip(id))} / ${fw.maxComputeTB} TB)
+          插件算力槽 (${computeUsedComputeTB(activeChips, (id) => this.activeRegistry.getChip(id))} / ${fw.maxComputeTB} TB)
         </button>
         <button class="nw-btn ${this.workshopSubTab === 'firmware' ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="workshop-sub" data-sub="firmware">
-          HARD-CAPPED FIRMWARE TREE (+${totalStatPct.toFixed(1)}% / +${capPct.toFixed(0)}% MAX)
+          韌體校準 (+${totalStatPct.toFixed(1)}% / +${capPct.toFixed(0)}% 上限)
         </button>
       </div>
     `;
 
     if (this.workshopSubTab === 'motherboard') {
       const usedTB = computeUsedComputeTB(activeChips, (id) => this.activeRegistry.getChip(id));
-      const tbPct = Math.min(100, (usedTB / CHIP_MOTHERBOARD_MAX_TB) * 100);
 
-      const socketCards = SOCKETS.map((socket) => {
-        const equippedId = activeChips.find((id) => this.activeRegistry.getChip(id)?.socket === socket);
-        const equippedChip = equippedId ? this.activeRegistry.getChip(equippedId) : undefined;
-        return `
-          <div class="nw-socket-slot ${equippedChip ? 'filled' : ''}">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong style="font-family:var(--nw-font-mono);color:var(--nw-accent)">${socket}</strong>
-              <span class="nw-tag">${equippedChip ? `${equippedChip.computeCostTB} TB` : 'EMPTY'}</span>
-            </div>
-            ${
-              equippedChip
-                ? `<div style="font-size:12px;font-weight:700">${escapeHtml(equippedChip.name)}</div>
-                   <button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="unequip-chip" data-chip="${equippedChip.id}">UNEQUIP</button>`
-                : `<div class="nw-card-sub">Click a ${socket} chip below to socket</div>`
-            }
-          </div>
-        `;
+      // 24 x 1-TB LED pins (pins 21..24 locked until Firmware upgrades)
+      const pinsHtml = Array.from({ length: CHIP_MOTHERBOARD_MAX_TB }, (_, idx) => {
+        const pinNum = idx + 1;
+        const locked = pinNum > fw.maxComputeTB;
+        const filled = !locked && pinNum <= usedTB;
+        const bg = locked
+          ? 'repeating-linear-gradient(45deg,#1e293b,#1e293b 3px,#0b0f19 3px,#0b0f19 6px)'
+          : filled
+            ? 'var(--nw-accent)'
+            : '#141c2c';
+        return `<span title="${pinNum} TB${locked ? ' (韌體鎖定)' : ''}" style="flex:1;height:14px;background:${bg};border:1px solid #2a3548;${idx % 2 === 1 ? 'margin-right:4px;' : ''}"></span>`;
       }).join('');
 
-      const filterBtns = (['ALL', ...SOCKETS] as const)
-        .map(
-          (s) =>
-            `<button class="nw-btn nw-btn-sm ${this.selectedSocketFilter === s ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="socket-filter" data-socket="${s}">${s}</button>`
-        )
-        .join('');
+      // Active equipped summary pills (supports duplicate stacks)
+      const uniqueActiveIds = Array.from(new Set(activeChips));
+      const activeSummaryHtml =
+        uniqueActiveIds.length > 0
+          ? uniqueActiveIds
+              .map((id) => {
+                const c = this.activeRegistry.getChip(id);
+                const cnt = countEquippedChip(activeChips, id);
+                if (!c) return '';
+                return `<span class="nw-tag" style="border-color:var(--nw-accent);color:var(--nw-text)">${escapeHtml(c.name)} ×${cnt} (${c.computeCostTB * cnt} TB)</span>`;
+              })
+              .join('')
+          : `<span class="nw-card-sub">尚未裝載插件（不限種類，同名可重複疊裝）</span>`;
 
-      const allChips = this.fullRegistry
-        .getAllChips()
-        .filter((c) => this.selectedSocketFilter === 'ALL' || c.socket === this.selectedSocketFilter);
+      const allChips = this.fullRegistry.getAllChips();
 
       const chipCards = allChips
         .map((chip: AdaptiveChipDef) => {
           const isDlc = Boolean(chip.dlcId);
           const dlcEntitled = !isDlc || this.save.entitlements.cryogenicProtocol;
           const owned = this.save.unlockedChipIds.includes(chip.id);
-          const equipped = activeChips.includes(chip.id);
+          const equippedCount = countEquippedChip(activeChips, chip.id);
           const isFallbackLocked = lockedChipIds.includes(chip.id);
 
           let actions = '';
           if (!dlcEntitled) {
-            actions = `<span class="nw-tag nw-badge-locked">${isFallbackLocked ? 'PRESERVED IN SAVE (DLC 1 OFF)' : 'REQUIRES DLC 1'}</span>`;
+            actions = `<span class="nw-tag nw-badge-locked">${isFallbackLocked ? '存檔保留 (需 DLC 1)' : '需 DLC 1'}</span>`;
           } else if (!owned) {
             const canAfford = this.save.siliconFlux >= chip.craftCostFlux;
-            actions = `<button class="nw-btn nw-btn-sm nw-btn-accent2" data-action="craft-chip" data-chip="${chip.id}" ${canAfford ? '' : 'disabled'}>FABRICATE (${chip.craftCostFlux} FLUX)</button>`;
+            actions = `<button class="nw-btn nw-btn-sm nw-btn-accent2" data-action="craft-chip" data-chip="${chip.id}" ${canAfford ? '' : 'disabled'}>鍛造 (${chip.craftCostFlux} 矽通量)</button>`;
           } else {
             const check = canEquipChip(
               activeChips,
               chip.id,
               (id) => this.activeRegistry.getChip(id),
-              fw.maxComputeTB,
-              true
+              fw.maxComputeTB
             );
             const salvageVal = salvageChip(chip.id, (id) => this.activeRegistry.getChip(id));
             actions = `
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${
-                  equipped
-                    ? `<button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="unequip-chip" data-chip="${chip.id}">UNEQUIP</button>`
-                    : `<button class="nw-btn nw-btn-sm nw-btn-primary" data-action="equip-chip" data-chip="${chip.id}" ${check.ok ? '' : 'disabled'} title="${escapeHtml(check.reason ?? '')}">EQUIP</button>`
-                }
-                <button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="salvage-chip" data-chip="${chip.id}" title="Deterministic 50% Flux Salvage">SALVAGE +${salvageVal}</button>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="unequip-chip" data-chip="${chip.id}" ${equippedCount > 0 ? '' : 'disabled'}>-</button>
+                <span class="nw-tag" style="min-width:44px;text-align:center;color:var(--nw-gold);border-color:var(--nw-gold)">×${equippedCount}</span>
+                <button class="nw-btn nw-btn-sm nw-btn-primary" data-action="equip-chip" data-chip="${chip.id}" ${check.ok ? '' : 'disabled'} title="${escapeHtml(check.reason ?? '')}">+</button>
+                <button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="salvage-chip" data-chip="${chip.id}">分解 +${salvageVal}</button>
               </div>
             `;
           }
 
           return `
-            <div class="nw-card rarity-${chip.rarity} ${equipped ? 'selected' : ''}">
+            <div class="nw-card rarity-${chip.rarity} ${equippedCount > 0 ? 'selected' : ''}">
               <div class="nw-card-head">
                 <div>
                   <div class="nw-card-title">${escapeHtml(chip.name)}</div>
-                  <div class="nw-card-sub">${chip.socket} · ${chip.rarity.toUpperCase()}${isDlc ? ' · DLC 1' : ''}</div>
+                  <div class="nw-card-sub">${chip.computeCostTB} TB${isDlc ? ' · DLC 1' : ''}</div>
                 </div>
                 <span class="nw-tag">${chip.computeCostTB} TB</span>
               </div>
-              <div class="nw-desc">${escapeHtml(chip.description)}</div>
+              <div class="nw-desc">${formatSemanticRichText(chip.description)}</div>
               <div style="margin-top:auto;padding-top:6px;">${actions}</div>
             </div>
           `;
@@ -713,14 +710,13 @@ export class NullwallApp {
         <section class="nw-panel">
           ${subHeader}
           <div class="nw-panel-title">
-            <span>COMPUTE CAPACITY BUDGET (ZERO GACHA · 100% DETERMINISTIC FAB)</span>
-            <span>${usedTB} / ${fw.maxComputeTB} TB (MAX ${CHIP_MOTHERBOARD_MAX_TB} TB)</span>
+            <span>自由算力裝載（不分種類 · 同名可重複疊裝）</span>
+            <span>已裝 ${activeChips.length} 顆 · ${usedTB} / ${fw.maxComputeTB} TB (上限 ${CHIP_MOTHERBOARD_MAX_TB} TB)</span>
           </div>
-          <div class="nw-progress-track" style="margin-bottom:14px;">
-            <div class="nw-progress-fill" style="width:${tbPct}%"></div>
+          <div style="display:flex;align-items:center;margin-bottom:10px;">${pinsHtml}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+            ${activeSummaryHtml}
           </div>
-          <div class="nw-socket-grid">${socketCards}</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${filterBtns}</div>
           <div class="nw-grid-3">${chipCards}</div>
         </section>
       `;
@@ -1341,9 +1337,11 @@ export class NullwallApp {
       if (this.engine && this.renderer) {
         const snapBefore = this.engine.getSnapshot();
         if (!this.paused && snapBefore.phase === 'combat') {
-          const steps = this.gameSpeed === 2 ? 2 : 1;
+          const steps = this.gameSpeed;
+          const fixedDt = Math.min(1 / 60, rawDt > 0 ? rawDt : 1 / 60);
           for (let i = 0; i < steps; i++) {
-            this.engine.step(rawDt);
+            if (this.engine.getSnapshot().phase !== 'combat') break;
+            this.engine.step(fixedDt);
           }
         }
 
@@ -1374,7 +1372,8 @@ export class NullwallApp {
     const refs = this.battleRefs;
     if (!refs || !this.engine) return;
 
-    refs.waveEl.textContent = `WAVE ${snap.wave}/${snap.totalWaves}`;
+    const carryTxt = snap.carryOverEnemies > 0 ? ` (+殘${snap.carryOverEnemies})` : '';
+    refs.waveEl.textContent = `波次 ${snap.wave}/${snap.totalWaves} · 餘 ${snap.waveRemainingEnemies}${carryTxt}`;
     const timeLeft = Math.max(0, Math.ceil(snap.waveTimerSec));
     refs.timerEl.textContent = `${timeLeft}s`;
     if (snap.wave > 1) {
@@ -1435,7 +1434,7 @@ export class NullwallApp {
         return `
           <div class="nw-dps-row">
             <div class="nw-dps-head">
-              <span style="color:${color}">${escapeHtml(def?.name ?? st.skillId)} Lv.${st.level}</span>
+              <span style="color:${color}">${escapeHtml(formatSkillBadge(st.skillId, def?.name))} Lv.${st.level}</span>
               <span>${dps}/s (${pct.toFixed(0)}%)</span>
             </div>
             <div class="nw-dps-bar"><div class="nw-dps-fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>
@@ -1540,8 +1539,8 @@ export class NullwallApp {
                   ? combo.skillA
                   : null;
             if (partnerId && equippedSkillIds.has(partnerId)) {
-              const partnerName = this.fullRegistry.getSkill(partnerId)?.name ?? partnerId;
-              hints.push(`<span class="nw-shop-hint">⚡ COMBO w/ ${escapeHtml(partnerName)}</span>`);
+              const partnerBadge = formatSkillBadge(partnerId, this.fullRegistry.getSkill(partnerId)?.name);
+              hints.push(`<span class="nw-shop-hint">⚡ 連攜 ${escapeHtml(partnerBadge)}</span>`);
               break;
             }
           }
@@ -1551,20 +1550,19 @@ export class NullwallApp {
           <div class="nw-shop-card rarity-${item.rarity} ${item.purchased ? 'purchased' : ''} ${item.locked ? 'locked' : ''}">
             <div style="display:flex;flex-direction:column;gap:5px;">
               <div class="nw-card-head">
-                <span class="nw-tag">${item.kind.replace('_', ' ')}</span>
+                <span class="nw-tag">${escapeHtml(item.subtitle)}</span>
                 <span class="nw-tag" style="color:var(--nw-gold);border-color:var(--nw-gold)">◆ ${item.cost}</span>
               </div>
               <div class="nw-card-title">${escapeHtml(item.title)}</div>
-              <div class="nw-card-sub">${escapeHtml(item.subtitle)}</div>
-              <div class="nw-desc">${escapeHtml(item.description)}</div>
+              <div class="nw-desc">${formatSemanticRichText(item.description)}</div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;">${tagsHtml}${hints.join('')}</div>
             </div>
             <div style="display:flex;gap:6px;margin-top:6px;">
               <button class="nw-btn nw-btn-sm nw-btn-ghost" data-shop-lock="${item.uid}" ${item.purchased || !canLock ? 'disabled' : ''}>
-                ${item.locked ? '🔒 LOCKED' : '🔓 LOCK'}
+                ${item.locked ? '🔒 已鎖' : '🔓 鎖定'}
               </button>
               <button class="nw-btn nw-btn-sm nw-btn-primary" style="flex:1" data-shop-buy="${item.uid}" ${canBuy ? '' : 'disabled'}>
-                ${item.purchased ? 'OWNED' : `BUY (${item.cost})`}
+                ${item.purchased ? '已購' : `購買 (${item.cost})`}
               </button>
             </div>
           </div>
@@ -1576,14 +1574,14 @@ export class NullwallApp {
       snap.auxSkills.length > 0
         ? `
           <div class="nw-shop-aux-strip">
-            <span class="nw-card-sub" style="font-weight:700;">EQUIPPED AUX (${snap.auxSkills.length}/${this.engine.getCoreDef().maxAuxSlots}):</span>
+            <span class="nw-card-sub" style="font-weight:700;">副技能 (${snap.auxSkills.length}/${this.engine.getCoreDef().maxAuxSlots}):</span>
             ${snap.auxSkills
               .map((sk) => {
                 const def = this.fullRegistry.getSkill(sk.skillId);
                 return `
                   <span class="nw-shop-aux-chip">
-                    <span>${escapeHtml(def?.name ?? sk.skillId)} Lv.${sk.level}</span>
-                    <button class="nw-btn nw-btn-sm nw-btn-danger" style="min-height:28px;padding:2px 7px;" data-shop-sell="${sk.skillId}">SELL (+50%)</button>
+                    <span>${escapeHtml(formatSkillBadge(sk.skillId, def?.name))} Lv.${sk.level}</span>
+                    <button class="nw-btn nw-btn-sm nw-btn-danger" style="min-height:28px;padding:2px 7px;" data-shop-sell="${sk.skillId}">售出 (+50%)</button>
                   </span>
                 `;
               })
@@ -1594,27 +1592,32 @@ export class NullwallApp {
 
     const hasFreeReroll = snap.freeRerollsLeft > 0;
     const canReroll = hasFreeReroll || snap.shards >= snap.shopRerollCost;
+    const waveStatusBadge =
+      snap.lastEarlyClearBonus > 0
+        ? `<span class="nw-tag nw-badge-ok">⚡ 早清獎金 +◆${snap.lastEarlyClearBonus}</span>`
+        : snap.carryOverEnemies > 0
+          ? `<span class="nw-tag nw-badge-locked">⚠ 超時 · 殘怪 ${snap.carryOverEnemies} 帶入下波</span>`
+          : `<span class="nw-tag">定額經濟 · 無利息</span>`;
 
     refs.overlayHost.innerHTML = `
       <div class="nw-overlay">
         <div class="nw-modal">
           <div class="nw-panel-title" style="margin-bottom:0;">
-            <span>INTER-WAVE ENERGY SHOP — WAVE ${snap.wave} CLEARED</span>
+            <span>波次商店 — 波次 ${snap.wave} 結算</span>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <span class="nw-currency-pill" style="color:var(--nw-gold)">◆ ${Math.floor(snap.shards)} SHARDS</span>
-              <span class="nw-tag nw-badge-ok">+${snap.lastInterestEarned} INTEREST</span>
-              <span class="nw-tag">NEXT: +${nextInterest} (CAP ${interestCap})</span>
-              <span class="nw-tag">LOCKED ${lockedCount}/${snap.maxLocksAllowed}</span>
+              <span class="nw-currency-pill" style="color:var(--nw-gold)">◆ ${Math.floor(snap.shards)}</span>
+              ${waveStatusBadge}
+              <span class="nw-tag">鎖定 ${lockedCount}/${snap.maxLocksAllowed}</span>
             </div>
           </div>
           ${auxPivotHtml}
           <div class="nw-shop-grid">${cardsHtml}</div>
           <div class="nw-shop-footer">
             <button class="nw-btn nw-btn-accent2" data-shop-reroll ${canReroll ? '' : 'disabled'}>
-              ${hasFreeReroll ? `↻ FREE REROLL (${snap.freeRerollsLeft}) [R]` : `↻ REROLL (◆ ${snap.shopRerollCost}) [R]`}
+              ${hasFreeReroll ? `↻ 免費刷新 (${snap.freeRerollsLeft}) [R]` : `↻ 刷新 (◆ ${snap.shopRerollCost}) [R]`}
             </button>
             <button class="nw-btn nw-btn-primary" style="min-width:170px;" data-shop-next>
-              NEXT WAVE ${snap.wave + 1} ▶
+              下一波 ${snap.wave + 1} ▶
             </button>
           </div>
         </div>
@@ -2075,15 +2078,10 @@ export class NullwallApp {
           true
         );
         if (!check.ok) {
-          this.showToast(check.reason ?? 'Cannot equip chip.');
+          this.showToast(check.reason ?? '算力不足');
           return;
         }
-        // Replace any existing chip in same socket (preserving locked DLC chips from other sockets)
-        const nextEquipped = this.save.equippedChipIds.filter((id) => {
-          const c = this.fullRegistry.getChip(id);
-          return !c || c.socket !== candidate.socket || (c.dlcId && !this.save.entitlements.cryogenicProtocol);
-        });
-        nextEquipped.push(chipId);
+        const nextEquipped = [...this.save.equippedChipIds, chipId];
         this.persistSave({ ...this.save, equippedChipIds: nextEquipped });
         this.renderHubScreen();
       });
@@ -2093,9 +2091,13 @@ export class NullwallApp {
       btn.addEventListener('click', () => {
         const chipId = btn.dataset['chip'];
         if (!chipId) return;
+        const idx = this.save.equippedChipIds.lastIndexOf(chipId);
+        if (idx === -1) return;
+        const nextEquipped = this.save.equippedChipIds.slice();
+        nextEquipped.splice(idx, 1);
         this.persistSave({
           ...this.save,
-          equippedChipIds: this.save.equippedChipIds.filter((id) => id !== chipId),
+          equippedChipIds: nextEquipped,
         });
         this.renderHubScreen();
       });
@@ -2270,12 +2272,12 @@ export class NullwallApp {
   }
 
   private toggleSpeed(): void {
-    this.gameSpeed = this.gameSpeed === 1 ? 2 : 1;
+    this.gameSpeed = this.gameSpeed === 1 ? 2 : this.gameSpeed === 2 ? 4 : 1;
     if (this.battleRefs) {
       this.battleRefs.speedBtn.textContent =
         this.getEffectiveLayout() === 'mobile_portrait'
           ? `${this.gameSpeed}x`
-          : `SPEED ${this.gameSpeed}x`;
+          : `倍速 ${this.gameSpeed}x`;
     }
   }
 
@@ -2292,8 +2294,8 @@ export class NullwallApp {
             ? '▶'
             : '⏸'
           : this.paused
-            ? '▶ RESUME'
-            : '⏸ PAUSE';
+            ? '▶ 繼續'
+            : '⏸ 暫停';
     }
     this.renderPauseOverlay();
   }

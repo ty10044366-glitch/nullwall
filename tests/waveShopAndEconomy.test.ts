@@ -22,44 +22,32 @@ function makeSkillState(skillId: string, level: number = 1): EquippedSkillState 
 }
 
 describe('Wave Shop, Anti-Dilution & Economy', () => {
-  it('enforces compound interest caps (base 30 vs BROKER-77 100 + chip bonus)', () => {
+  it('enforces v2.0 zero compound interest (strict anti-inflation)', () => {
     const registry = new ContentRegistry();
     const aegis = registry.getCore('aegis_01')!;
     const broker = registry.getCore('broker_77')!;
 
     expect(computeInterest(0, aegis)).toBe(0);
-    expect(computeInterest(99, aegis)).toBe(9);
-    expect(computeInterest(250, aegis)).toBe(25);
-    expect(computeInterest(300, aegis)).toBe(30);
-    expect(computeInterest(9999, aegis)).toBe(30);
-
-    // Chip bonus (+15) lifts base cap from 30 -> 45
-    expect(computeInterest(600, aegis, 15)).toBe(45);
-
-    // BROKER-77 has interestCapBonus = 70 -> cap = 100
-    expect(computeInterest(750, broker)).toBe(75);
-    expect(computeInterest(1000, broker)).toBe(100);
-    expect(computeInterest(5000, broker)).toBe(100);
-    expect(computeInterest(2000, broker, 15)).toBe(115);
+    expect(computeInterest(99, aegis)).toBe(0);
+    expect(computeInterest(9999, aegis, 15)).toBe(0);
+    expect(computeInterest(5000, broker, 15)).toBe(0);
   });
 
-  it('computes dynamic escalating reroll cost formula accurately', () => {
-    // RerollCost(w, r) = floor(4 + 1.5 * w) + r * floor(2 + 0.8 * w)
+  it('computes v2.0 anti-inflation escalating reroll cost formula accurately', () => {
+    // RerollCost(w, r) = round(6 + 1.4 * w) + r * round(4 + 0.9 * w)
     const cases: Array<[number, number, number]> = [
-      [1, 0, Math.floor(4 + 1.5 * 1) + 0 * Math.floor(2 + 0.8 * 1)], // 5
-      [1, 1, Math.floor(4 + 1.5 * 1) + 1 * Math.floor(2 + 0.8 * 1)], // 5 + 2 = 7
-      [1, 3, Math.floor(4 + 1.5 * 1) + 3 * Math.floor(2 + 0.8 * 1)], // 5 + 6 = 11
-      [10, 0, Math.floor(4 + 1.5 * 10) + 0 * Math.floor(2 + 0.8 * 10)], // 19
-      [10, 2, Math.floor(4 + 1.5 * 10) + 2 * Math.floor(2 + 0.8 * 10)], // 19 + 20 = 39
-      [20, 4, Math.floor(4 + 1.5 * 20) + 4 * Math.floor(2 + 0.8 * 20)], // 34 + 72 = 106
+      [1, 0, Math.round(6 + 1.4 * 1) + 0 * Math.round(4 + 0.9 * 1)], // 7
+      [1, 1, Math.round(6 + 1.4 * 1) + 1 * Math.round(4 + 0.9 * 1)], // 12
+      [10, 0, Math.round(6 + 1.4 * 10) + 0 * Math.round(4 + 0.9 * 10)], // 20
+      [10, 2, Math.round(6 + 1.4 * 10) + 2 * Math.round(4 + 0.9 * 10)], // 46
     ];
 
     for (const [w, r, expected] of cases) {
       expect(computeRerollCost(w, r)).toBe(expected);
     }
 
-    // 50% discount (e.g. Clearance Protocol Bus first reroll)
-    expect(computeRerollCost(10, 0, 0.5)).toBe(Math.floor(19 * 0.5));
+    // 50% discount on wave 10 first reroll
+    expect(computeRerollCost(10, 0, 0.5)).toBe(Math.floor(20 * 0.5));
   });
 
   it('preserves free-locked shop items across waves and rerolls', () => {

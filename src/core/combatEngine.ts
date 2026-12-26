@@ -89,9 +89,16 @@ export class CombatEngine {
   private waveTimerSec = 25;
   private waveDurationSec = 25;
   private waveElapsedSec = 0;
+  private waveTotalEnemies = 19;
+  private waveSpawnedEnemies = 0;
+  private waveShardBudget = 28;
+  private waveShardDistributed = 0;
+  private carryOverEnemies = 0;
+  private lastEarlyClearBonus = 0;
   private isBossWave = false;
   private bossSpawned = false;
   private spawnAccumulator = 0;
+  private equippedChipCounts: Map<string, number> = new Map();
 
   private firewallHp: number;
   private firewallMaxHp: number;
@@ -202,24 +209,28 @@ export class CombatEngine {
     this.prng = new SeededPRNG(config.seed);
     this.spatialHash = new SpatialHash<EnemyEntity>(ARENA_WIDTH, ARENA_HEIGHT, 80);
     this.equippedChipSet = new Set(config.equippedChipIds);
+    for (const cid of config.equippedChipIds) {
+      this.equippedChipCounts.set(cid, (this.equippedChipCounts.get(cid) ?? 0) + 1);
+    }
 
     const mutDesc = this.stageDef.mutatorDesc.toLowerCase();
     this.stageMutatorFlags = {
       eliteShardBountyBonus: mutDesc.includes('15% shard bounties') ? 0.15 : 0,
       cryoSlowDurBonus: mutDesc.includes('chill & slow duration') ? 0.15 : 0,
       beamCritBonus: mutDesc.includes('beam crit rate') ? 0.05 : 0,
-      interestCapBonusPct: mutDesc.includes('interest cap') ? 0.1 : 0,
+      interestCapBonusPct: mutDesc.includes('interest cap') || mutDesc.includes('早清') ? 0.1 : 0,
       swarmDensityMult:
         mutDesc.includes('swarm density') || mutDesc.includes('swarm surge') ? 1.12 : 1.0,
       eliteFreqMult:
         mutDesc.includes('elite frequency') || mutDesc.includes('elite vanguard') ? 1.25 : 1.0,
     };
 
-    // Chip startup bonuses
-    const chipFlatHp = this.hasChip('chip_psu_nano_mesh') ? 150 : 0;
-    const chipFlatArmor = this.hasChip('chip_psu_nano_mesh') ? 6 : 0;
-    const chipStartShards = this.hasChip('chip_bus_compound_ledger') ? 12 : 0;
-    this.reactiveBlocksLeft = this.hasChip('chip_psu_reactive_cap') ? 5 : 0;
+    // Chip startup bonuses (duplicate-stacking supported with anti-break caps)
+    const nanoMeshCount = this.getChipCount('chip_psu_nano_mesh');
+    const chipFlatHp = 150 * nanoMeshCount;
+    const chipFlatArmor = 6 * nanoMeshCount;
+    const chipStartShards = Math.min(20, 6 * this.getChipCount('chip_bus_compound_ledger'));
+    this.reactiveBlocksLeft = Math.min(12, 5 * this.getChipCount('chip_psu_reactive_cap'));
 
     this.firewallMaxHp = Math.max(
       100,
@@ -227,8 +238,8 @@ export class CombatEngine {
     );
     this.firewallHp = this.firewallMaxHp;
     this.armor = this.coreDef.baseArmor + chipFlatArmor;
-    this.shards = 38 + this.firmware.startingShards + chipStartShards;
-    this.freeRerollsLeft = this.firmware.freeRerollsPerRun;
+    this.shards = 30 + this.firmware.startingShards + chipStartShards;
+    this.freeRerollsLeft = Math.min(5, this.firmware.freeRerollsPerRun);
 
     this.totalWaves =
       config.mode === 'boss_rush'
@@ -303,6 +314,13 @@ export class CombatEngine {
       totalWaves: this.totalWaves,
       waveTimerSec: Math.max(0, this.waveTimerSec),
       waveDurationSec: this.waveDurationSec,
+      waveTotalEnemies: this.waveTotalEnemies,
+      waveSpawnedEnemies: this.waveSpawnedEnemies,
+      waveRemainingEnemies:
+        Math.max(0, this.waveTotalEnemies - this.waveSpawnedEnemies) +
+        this.enemies.filter((e) => e.alive).length,
+      carryOverEnemies: this.carryOverEnemies,
+      lastEarlyClearBonus: this.lastEarlyClearBonus,
       firewallHp: Math.max(0, this.firewallHp),
       firewallMaxHp: this.firewallMaxHp,
       shards: this.shards,
@@ -876,7 +894,7 @@ export class CombatEngine {
     if (this.wave > this.stats.highestWave) {
       this.stats.highestWave = this.wave;
     }
-    this.setupWave(this.wave);
+    this.setupWave(this.wave, this.carryOverEnemies > 0);
     this.phase = 'combat';
     return true;
   }
@@ -1008,8 +1026,14 @@ export class CombatEngine {
 
   // ── Wave Setup & Spawning ──────────────────────────────────────────────────
 
-  private setupWave(waveNum: number): void {
-    this.enemies.length = 0;
+  private setupWave(waveNum: number, preserveCarryOver: boolean = false): void {
+    if (!preserveCarryOver) {
+      this.enemies.length = 0;
+      this.carryOverEnemies = 0;
+    } else {
+      this.enemies = this.enemies.filter((e) => e.alive);
+      this.carryOverEnemies = this.enemies.length;
+    }
     this.projectiles.length = 0;
     this.fields.length = 0;
     this.beams.length = 0;
@@ -1046,34 +1070,71 @@ export class CombatEngine {
       this.waveDurationSec = Math.round(25 + ((clampedW - 1) / 18) * 25);
     }
     this.waveTimerSec = this.waveDurationSec;
+
+    // v2.0 Fixed enemy count per wave & strict non-inflationary total shard budget
+    const cappedWave = Math.min(30, Math.max(1, waveNum));
+    this.waveTotalEnemies = this.isBossWave
+      ? 1 + Math.round(8 + cappedWave * 0.6)
+      : Math.round((16 + cappedWave * 2.8) * this.stageMutatorFlags.swarmDensityMult);
+    this.waveSpawnedEnemies = 0;
+    this.waveShardBudget = Math.round(28 + (cappedWave - 1) * 2.25);
+    this.waveShardDistributed = 0;
+  }
+
+  private allocateFixedShardValue(isLastEnemy: boolean, isBoss: boolean = false): number {
+    const remainingCount = Math.max(1, this.waveTotalEnemies - this.waveSpawnedEnemies);
+    const remainingBudget = Math.max(0, this.waveShardBudget - this.waveShardDistributed);
+    let val: number;
+    if (isLastEnemy) {
+      val = remainingBudget;
+    } else if (isBoss) {
+      val = Math.min(remainingBudget, Math.round(this.waveShardBudget * 0.45));
+    } else {
+      val = Math.max(1, Math.floor(remainingBudget / remainingCount));
+    }
+    this.waveShardDistributed += val;
+    return val;
   }
 
   private updateSpawning(dt: number): void {
+    if (this.waveSpawnedEnemies >= this.waveTotalEnemies) return;
+
     if (this.isBossWave && !this.bossSpawned) {
       this.bossSpawned = true;
-      this.spawnWaveBoss();
+      this.waveSpawnedEnemies += 1;
+      const bossShards = this.allocateFixedShardValue(this.waveSpawnedEnemies >= this.waveTotalEnemies, true);
+      this.spawnWaveBoss(bossShards);
       this.pushAudio({ kind: 'boss_warn', intensity: 1.0 });
     }
 
-    if (this.enemies.length >= MAX_ENEMIES) return;
+    if (this.enemies.length >= MAX_ENEMIES || this.waveSpawnedEnemies >= this.waveTotalEnemies) {
+      return;
+    }
 
-    // During boss waves, spawn escort pressure
-    const baseRate =
-      (this.isBossWave ? 0.8 + this.wave * 0.055 : 1.3 + this.wave * 0.24) *
-      this.stageMutatorFlags.swarmDensityMult;
+    // Spread fixed enemy spawns smoothly over ~68% of wave duration so early-clear is genuinely achievable
+    const spawnWindowSec = Math.max(8, this.waveDurationSec * (this.isBossWave ? 0.45 : 0.68));
+    const spawnRate = Math.max(0.8, this.waveTotalEnemies / spawnWindowSec);
 
-    this.spawnAccumulator += dt * baseRate;
-    while (this.spawnAccumulator >= 1 && this.enemies.length < MAX_ENEMIES) {
+    this.spawnAccumulator += dt * spawnRate;
+    while (
+      this.spawnAccumulator >= 1 &&
+      this.enemies.length < MAX_ENEMIES &&
+      this.waveSpawnedEnemies < this.waveTotalEnemies
+    ) {
       this.spawnAccumulator -= 1;
       const eliteBaseChance =
-        (this.wave % 5 === 0 ? 0.28 : this.wave >= 4 ? 0.11 : 0.04) *
+        (this.wave % 5 === 0 ? 0.25 : this.wave >= 4 ? 0.1 : 0.04) *
         this.stageMutatorFlags.eliteFreqMult;
       const eliteChance =
         this.activeMutatorDef?.effectKey === 'recursive_elites'
-          ? Math.min(0.45, eliteBaseChance * 2)
-          : Math.min(0.45, eliteBaseChance);
+          ? Math.min(0.4, eliteBaseChance * 2)
+          : Math.min(0.4, eliteBaseChance);
       const isElite = this.prng.next() < eliteChance;
-      this.spawnStandardEnemy(isElite);
+      this.waveSpawnedEnemies += 1;
+      const isLast = this.waveSpawnedEnemies >= this.waveTotalEnemies;
+      const fixedShards = this.allocateFixedShardValue(isLast, false);
+      const spawned = this.spawnStandardEnemy(isElite);
+      spawned.shardValue = fixedShards;
     }
   }
 
@@ -1178,7 +1239,7 @@ export class CombatEngine {
     return enemy;
   }
 
-  private spawnWaveBoss(): void {
+  private spawnWaveBoss(fixedShardValue?: number): void {
     const allBosses = this.registry.getAllBosses();
     let bossDef: BossDef | undefined;
 
@@ -1222,7 +1283,7 @@ export class CombatEngine {
       maxHp,
       speed: bossDef.speed * 1.4 * this.stageDef.speedMultiplier,
       damageToWall: Math.round(75 + this.wave * 8.5),
-      shardValue: Math.round(45 + this.wave * 3.5),
+      shardValue: fixedShardValue ?? Math.round(this.waveShardBudget * 0.45),
       armorType: 'null_boss',
       isElite: true,
       isBoss: true,
@@ -1383,13 +1444,13 @@ export class CombatEngine {
       bonusPierce += 1;
     }
     if (def.tags.includes('pierce') && this.hasChip('chip_cpu_bifurcation')) {
-      bonusPierce += 2;
+      bonusPierce += Math.min(6, 2 * this.getChipCount('chip_cpu_bifurcation'));
     }
     if (def.tags.includes('kinetic')) {
       speedMult += this.tagSynergies.kineticProjSpeedPct;
     }
     if (def.tags.includes('projectile') && this.hasChip('chip_cpu_ballistics')) {
-      speedMult += 0.15;
+      speedMult += Math.min(0.45, 0.15 * this.getChipCount('chip_cpu_ballistics'));
     }
     if (def.tags.includes('area') && this.coreDef.modifiers.areaRadiusMult !== undefined) {
       if (!(this.coreDef.id === 'shatterpoint' && def.element === 'cryo')) {
@@ -1482,25 +1543,27 @@ export class CombatEngine {
     }
 
     // Projectile-based skills (autocannon, phantom_dart, siege_mortar, napalm_missile, arc_orb, bounce_capacitor, matrix_drone, cryo_lance, frost_nova_mortar)
-    const baseAngle = Math.atan2(target.y - CORE_Y, target.x - CORE_X);
-    const spreadPenaltyRad = this.hasChip('chip_cpu_bifurcation') ? (12 * Math.PI) / 180 : 0;
-    const spreadStep = (count > 1 ? 0.11 : 0) + spreadPenaltyRad * 0.5;
+    const speed = Math.max(120, def.projectileSpeed * speedMult);
+    const leadPt = this.computeLeadAimPoint(CORE_X, CORE_Y, target, speed);
+    const baseAngle = Math.atan2(leadPt.y - CORE_Y, leadPt.x - CORE_X);
+    const spreadPenaltyRad = this.hasChip('chip_cpu_bifurcation') ? (8 * Math.PI) / 180 : 0;
+    const spreadStep = (count > 1 ? 0.055 : 0) + spreadPenaltyRad * 0.45;
 
     for (let i = 0; i < count; i++) {
       if (this.projectiles.length >= MAX_PROJECTILES) break;
       const angleOffset = (i - (count - 1) * 0.5) * spreadStep;
       const angle = baseAngle + angleOffset;
-      const speed = Math.max(120, def.projectileSpeed * speedMult);
       const startX =
         def.id === 'matrix_drone'
           ? CORE_X + Math.sin(this.stats.elapsedSec * 2.1 + i * 1.4) * 260
-          : CORE_X + (i - (count - 1) * 0.5) * 16;
+          : CORE_X + (i - (count - 1) * 0.5) * 14;
       const startY = def.id === 'matrix_drone' ? FIREWALL_Y + 110 + (i % 3) * 35 : CORE_Y;
 
-      const aimAngle =
-        def.id === 'matrix_drone'
-          ? Math.atan2(target.y - startY, target.x - startX)
-          : angle;
+      let aimAngle = angle;
+      if (def.id === 'matrix_drone') {
+        const droneLead = this.computeLeadAimPoint(startX, startY, target, speed);
+        aimAngle = Math.atan2(droneLead.y - startY, droneLead.x - startX);
+      }
 
       // Autocannon Keystone: every 8th shot is a micro-grenade
       if (def.id === 'autocannon') {
@@ -1535,6 +1598,8 @@ export class CombatEngine {
         element: def.element,
         x: startX,
         y: startY,
+        prevX: startX,
+        prevY: startY,
         vx: Math.cos(aimAngle) * speed,
         vy: Math.sin(aimAngle) * speed,
         radius:
@@ -2071,7 +2136,10 @@ export class CombatEngine {
         }
       }
 
+      const prevX = p.x;
       const prevY = p.y;
+      p.prevX = prevX;
+      p.prevY = prevY;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
@@ -2154,8 +2222,15 @@ export class CombatEngine {
         }
       }
 
-      // Collision check via SpatialHash
-      const hits = this.spatialHash.queryCircle(p.x, p.y, p.radius, this.queryBuf);
+      // Continuous Swept-Segment Collision via SpatialHash (zero tunneling at 1x/2x/4x)
+      const hits = this.spatialHash.querySegment(
+        prevX,
+        prevY,
+        p.x,
+        p.y,
+        Math.max(4, p.radius),
+        this.queryBuf,
+      );
       if (hits.length === 0) continue;
 
       const eqSkill = this.findEquippedSkill(p.skillId) ?? this.primarySkill;
@@ -3616,26 +3691,39 @@ export class CombatEngine {
   // ── Wave Completion & Inter-Wave Transition ────────────────────────────────
 
   private checkWaveCompletion(dt: number): void {
+    const aliveEnemies = this.enemies.filter((e) => e.alive);
+
     if (this.isBossWave) {
       this.waveTimerSec = Math.max(0, this.waveTimerSec - dt);
-      const bossAlive = this.enemies.some((e) => e.alive && e.isBoss);
+      const bossAlive = aliveEnemies.some((e) => e.isBoss);
       if (this.bossSpawned && !bossAlive) {
-        // Boss defeated — clear remaining escorts & complete wave
+        // Boss defeated — clear remaining escorts & grant early-clear bonus if within timer
+        const earlyClear = this.waveTimerSec > 0;
         this.enemies.length = 0;
-        this.completeCurrentWave();
+        this.carryOverEnemies = 0;
+        this.completeCurrentWave(earlyClear);
       }
+      return;
+    }
+
+    // Standard wave: if all fixed enemies have spawned and all enemies are dead -> IMMEDIATE early clear!
+    if (this.waveSpawnedEnemies >= this.waveTotalEnemies && aliveEnemies.length === 0) {
+      this.carryOverEnemies = 0;
+      this.completeCurrentWave(true);
       return;
     }
 
     this.waveTimerSec -= dt;
     if (this.waveTimerSec <= 0) {
-      // Firewall Clear Pulse clears remaining non-boss mobs WITHOUT dropping extra shards (GDD 7.1)
-      this.enemies.length = 0;
-      this.completeCurrentWave();
+      // Timeout: DO NOT clear surviving enemies! Freeze them in place to carry over into next wave.
+      this.waveTimerSec = 0;
+      this.enemies = aliveEnemies;
+      this.carryOverEnemies = this.enemies.length;
+      this.completeCurrentWave(false);
     }
   }
 
-  private completeCurrentWave(): void {
+  private completeCurrentWave(earlyClear: boolean): void {
     this.pushAudio({ kind: 'wave_clear', intensity: 1.0 });
 
     if (this.config.mode !== 'endless' && this.wave >= this.totalWaves) {
@@ -3643,19 +3731,36 @@ export class CombatEngine {
       return;
     }
 
-    // Inter-wave Compound Interest
-    const extraCapBonus = this.getInterestCap() - (30 + this.coreDef.interestCapBonus);
-    this.lastInterestEarned = computeInterest(this.shards, this.coreDef, extraCapBonus);
-    this.shards += this.lastInterestEarned;
-    this.stats.shardsEarned += this.lastInterestEarned;
+    // v2.0 Strict Non-Inflationary Economy: Zero compound interest!
+    this.lastInterestEarned = 0;
+
+    // Early-clear +20% fixed wave budget bonus (0 on timeout or BROKER-77)
+    if (earlyClear && !this.coreDef.modifiers.noEarlyClearBonus) {
+      const basePct = 0.2 + this.stageMutatorFlags.interestCapBonusPct;
+      const chipBonus = Math.min(12, 4 * this.getChipCount('chip_bus_compound_ledger'));
+      this.lastEarlyClearBonus = Math.max(4, Math.round(this.waveShardBudget * basePct) + chipBonus);
+      this.shards += this.lastEarlyClearBonus;
+      this.stats.shardsEarned += this.lastEarlyClearBonus;
+    } else {
+      this.lastEarlyClearBonus = 0;
+    }
+
     if (this.shards > this.stats.maxShardsHeld) {
       this.stats.maxShardsHeld = this.shards;
+    }
+
+    // Grant per-wave free rerolls (e.g. BROKER-77) capped safely
+    if (this.coreDef.modifiers.freeRerollsPerWave) {
+      this.freeRerollsLeft = Math.min(
+        5,
+        this.freeRerollsLeft + this.coreDef.modifiers.freeRerollsPerWave,
+      );
     }
 
     // PSU Bastion Surge Tank chip: heal 8% HP, overflow grants +10% ATK next wave
     this.nextWaveOverflowAtkPct = 0;
     if (this.hasChip('chip_psu_bastion_tank')) {
-      const heal = this.firewallMaxHp * 0.08;
+      const heal = this.firewallMaxHp * Math.min(0.24, 0.08 * this.getChipCount('chip_psu_bastion_tank'));
       if (this.firewallHp + heal > this.firewallMaxHp) {
         this.nextWaveOverflowAtkPct = 0.1;
       }
@@ -3776,10 +3881,7 @@ export class CombatEngine {
   }
 
   private getInterestCap(): number {
-    const chipBonus = this.hasChip('chip_bus_compound_ledger') ? 15 : 0;
-    const baseCap = 30 + this.coreDef.interestCapBonus + chipBonus;
-    const stageBonus = Math.round(baseCap * this.stageMutatorFlags.interestCapBonusPct);
-    return Math.max(0, baseCap + stageBonus);
+    return 0;
   }
 
   private requestHitStop(durSec = 0.04): void {
@@ -3905,8 +4007,51 @@ export class CombatEngine {
     this.stats.totalDamage += amount;
   }
 
+  private computeLeadAimPoint(
+    originX: number,
+    originY: number,
+    target: EnemyEntity,
+    projSpeed: number,
+  ): { x: number; y: number } {
+    const rx = target.x - originX;
+    const ry = target.y - originY;
+    const vx = target.vx;
+    const vy = target.vy;
+    const s = Math.max(120, projSpeed);
+
+    // Solve (vx^2 + vy^2 - s^2)t^2 + 2(rx*vx + ry*vy)t + (rx^2 + ry^2) = 0
+    const a = vx * vx + vy * vy - s * s;
+    const b = 2 * (rx * vx + ry * vy);
+    const c = rx * rx + ry * ry;
+
+    let t = 0;
+    if (Math.abs(a) < 1e-4) {
+      t = Math.abs(b) > 1e-4 ? -c / b : 0;
+    } else {
+      const disc = b * b - 4 * a * c;
+      if (disc >= 0) {
+        const sqrtD = Math.sqrt(disc);
+        const t1 = (-b - sqrtD) / (2 * a);
+        const t2 = (-b + sqrtD) / (2 * a);
+        if (t1 > 0 && t2 > 0) t = Math.min(t1, t2);
+        else if (t1 > 0) t = t1;
+        else if (t2 > 0) t = t2;
+      }
+    }
+
+    const clampedT = Math.max(0, Math.min(1.8, t));
+    return {
+      x: Math.max(20, Math.min(ARENA_WIDTH - 20, target.x + vx * clampedT)),
+      y: Math.max(FIREWALL_Y + 10, Math.min(ARENA_HEIGHT - 10, target.y + vy * clampedT)),
+    };
+  }
+
   private hasChip(chipId: string): boolean {
     return this.equippedChipSet.has(chipId);
+  }
+
+  private getChipCount(chipId: string): number {
+    return this.equippedChipCounts.get(chipId) ?? 0;
   }
 
   private findEquippedSkill(skillId: string): EquippedSkillState | undefined {

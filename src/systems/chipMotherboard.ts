@@ -460,6 +460,17 @@ export function computeUsedComputeTB(
   return total;
 }
 
+export function countEquippedChip(
+  equippedChipIds: readonly string[],
+  chipId: string,
+): number {
+  let count = 0;
+  for (const id of equippedChipIds) {
+    if (id === chipId) count += 1;
+  }
+  return count;
+}
+
 export interface EquipChipCheckResult {
   ok: boolean;
   reason?: string;
@@ -467,46 +478,31 @@ export interface EquipChipCheckResult {
   nextTB: number;
 }
 
+/**
+ * v2.0 Socket-Free Compute-Budget Equip Rule:
+ * Chips are no longer restricted by hardware socket or uniqueness.
+ * Duplicate chips may be stacked freely as long as total compute <= effectiveCap (<= 24 TB).
+ */
 export function canEquipChip(
   equippedChipIds: readonly string[],
   candidateChipId: string,
   chipLookup: (id: string) => AdaptiveChipDef | undefined,
   maxComputeTB: number = CHIP_MOTHERBOARD_MAX_TB,
-  replaceSameSocket: boolean = false,
+  _replaceSameSocket: boolean = false,
 ): EquipChipCheckResult {
   const effectiveCap = Math.min(CHIP_MOTHERBOARD_MAX_TB, Math.max(0, maxComputeTB));
   const usedTB = computeUsedComputeTB(equippedChipIds, chipLookup);
   const candidate = chipLookup(candidateChipId);
 
   if (!candidate) {
-    return { ok: false, reason: 'Chip definition not found.', usedTB, nextTB: usedTB };
+    return { ok: false, reason: '查無插件藍圖', usedTB, nextTB: usedTB };
   }
 
-  if (equippedChipIds.includes(candidateChipId)) {
-    return { ok: false, reason: 'Chip is already equipped.', usedTB, nextTB: usedTB };
-  }
-
-  let replacedTB = 0;
-  for (const id of equippedChipIds) {
-    const existing = chipLookup(id);
-    if (existing && existing.socket === candidate.socket) {
-      if (!replaceSameSocket) {
-        return {
-          ok: false,
-          reason: `Socket ${candidate.socket} is already occupied by ${existing.name}.`,
-          usedTB,
-          nextTB: usedTB,
-        };
-      }
-      replacedTB += existing.computeCostTB;
-    }
-  }
-
-  const nextTB = usedTB - replacedTB + candidate.computeCostTB;
+  const nextTB = usedTB + candidate.computeCostTB;
   if (nextTB > effectiveCap) {
     return {
       ok: false,
-      reason: `Exceeds compute capacity (${nextTB} TB > ${effectiveCap} TB).`,
+      reason: `算力超限 (${nextTB}/${effectiveCap} TB)`,
       usedTB,
       nextTB,
     };

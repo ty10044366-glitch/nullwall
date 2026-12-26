@@ -1,12 +1,13 @@
 import { SeededPRNG } from '../core/prng.ts';
 import type { ContentRegistry } from './contentRegistry.ts';
-import type {
-  ComboCardDef,
-  EquippedSkillState,
-  GuardianCoreDef,
-  ShopItem,
-  SkillDef,
-  SkillTag,
+import {
+  formatSkillBadge,
+  type ComboCardDef,
+  type EquippedSkillState,
+  type GuardianCoreDef,
+  type ShopItem,
+  type SkillDef,
+  type SkillTag,
 } from '../types/contracts.ts';
 
 export interface WaveShopContext {
@@ -44,7 +45,6 @@ export interface TagSynergyBonuses {
   milestones: TagSynergyTierInfo[];
 }
 
-const BASE_INTEREST_CAP = 30;
 const MAX_SKILL_LEVEL = 5;
 
 const STAT_MOD_POOL: readonly {
@@ -58,72 +58,72 @@ const STAT_MOD_POOL: readonly {
 }[] = [
   {
     refId: 'mod_atk_10',
-    title: 'Overclocked Bus +10%',
-    description: '+10% Core Base ATK for this run.',
-    cost: 16,
+    title: '超頻匯流 +10%',
+    description: '攻擊 +10%',
+    cost: 22,
     rarity: 'common',
     statMod: { stat: 'atkPct', value: 0.1 },
     tags: ['kinetic'],
   },
   {
     refId: 'mod_atk_18',
-    title: 'Quantum Amplifier +18%',
-    description: '+18% Core Base ATK for this run.',
-    cost: 26,
+    title: '量子增幅 +18%',
+    description: '攻擊 +18%',
+    cost: 32,
     rarity: 'rare',
     statMod: { stat: 'atkPct', value: 0.18 },
     tags: ['photonic'],
   },
   {
     refId: 'mod_crit_rate',
-    title: 'Precision Optics +8%',
-    description: '+8% global Critical Hit Rate.',
-    cost: 18,
+    title: '精密光學 +8%',
+    description: '暴擊率 +8%',
+    cost: 24,
     rarity: 'common',
     statMod: { stat: 'critRate', value: 0.08 },
     tags: ['photonic'],
   },
   {
     refId: 'mod_crit_mult',
-    title: 'Lethal Vector +25%',
-    description: '+25% global Critical Damage Multiplier.',
-    cost: 22,
+    title: '致命向量 +25%',
+    description: '暴擊傷 +25%',
+    cost: 28,
     rarity: 'rare',
     statMod: { stat: 'critMult', value: 0.25 },
     tags: ['kinetic'],
   },
   {
     refId: 'mod_armor_pen',
-    title: 'Phase Penetrator +12%',
-    description: 'Ignores 12% enemy elemental resistance.',
-    cost: 20,
+    title: '相位穿透 +12%',
+    description: '無視抗性 12%',
+    cost: 26,
     rarity: 'rare',
     statMod: { stat: 'armorPen', value: 0.12 },
     tags: ['voltaic'],
   },
   {
     refId: 'mod_cdr_8',
-    title: 'Cooling Loop +8% CDR',
-    description: '+8% global skill cooldown reduction.',
-    cost: 20,
+    title: '冷卻迴路 -8%',
+    description: '冷卻 -8%',
+    cost: 26,
     rarity: 'rare',
     statMod: { stat: 'cdrPct', value: 0.08 },
     tags: ['graviton'],
   },
   {
     refId: 'mod_wall_heal',
-    title: 'Emergency Firewall Patch',
-    description: 'Immediately repairs 220 Firewall HP.',
-    cost: 15,
+    title: '防線焊補 +220',
+    description: '回復護盾 +220',
+    cost: 20,
     rarity: 'common',
     statMod: { stat: 'firewallHeal', value: 220 },
     tags: ['graviton'],
   },
   {
     refId: 'mod_max_hp',
-    title: 'Reinforced Bulkhead +180',
-    description: '+180 Firewall Max HP and heals 180 HP.',
-    cost: 22,
+    title: '強化裝甲 +180',
+    description: '護盾上限 +180 / 回復 +180',
+    cost: 28,
     rarity: 'rare',
     statMod: { stat: 'maxHp', value: 180 },
     tags: ['kinetic'],
@@ -131,23 +131,21 @@ const STAT_MOD_POOL: readonly {
 ];
 
 /**
- * Inter-wave Compound Interest:
- * Interest Gain = min(floor(unspentShards / 10), 30 + core.interestCapBonus + chipBonus)
+ * v2.0 Strict Non-Inflationary Economy:
+ * Compound interest is completely removed (always 0). Economy comes strictly from
+ * fixed wave enemy budgets + 20% early-clear bonus.
  */
 export function computeInterest(
-  shards: number,
-  core: GuardianCoreDef,
-  chipBonus: number = 0,
+  _shards: number,
+  _core: GuardianCoreDef,
+  _chipBonus: number = 0,
 ): number {
-  if (shards <= 0) return 0;
-  const raw = Math.floor(shards / 10);
-  const cap = Math.max(0, BASE_INTEREST_CAP + core.interestCapBonus + chipBonus);
-  return Math.min(raw, cap);
+  return 0;
 }
 
 /**
- * Dynamic Escalating Reroll Cost (resets every wave):
- * RerollCost(w, r) = floor(4 + 1.5 * w) + r * floor(2 + 0.8 * w)
+ * Strict Anti-Inflation Escalating Reroll Cost (resets every wave):
+ * RerollCost(w, r) = round(6 + 1.4 * w) + r * round(4 + 0.9 * w)
  */
 export function computeRerollCost(
   wave: number,
@@ -156,9 +154,9 @@ export function computeRerollCost(
 ): number {
   const w = Math.max(1, wave);
   const r = Math.max(0, rerollCount);
-  const base = Math.floor(4 + 1.5 * w) + r * Math.floor(2 + 0.8 * w);
-  const clampedDiscount = Math.max(0, Math.min(0.9, discountPct));
-  return Math.max(1, Math.floor(base * (1 - clampedDiscount)));
+  const base = Math.round(6 + 1.4 * w) + r * Math.round(4 + 0.9 * w);
+  const clampedDiscount = Math.max(0, Math.min(0.5, discountPct));
+  return Math.max(2, Math.floor(base * (1 - clampedDiscount)));
 }
 
 export function getEligibleCombos(
@@ -214,6 +212,10 @@ function applyPriceModifiers(
     }
   }
 
+  if (core.modifiers.shopDiscountPct) {
+    mult *= 1 - core.modifiers.shopDiscountPct;
+  }
+
   if (core.modifiers.cryoShopDiscount && tags.includes('cryo')) {
     mult *= 1 - core.modifiers.cryoShopDiscount;
   }
@@ -222,11 +224,14 @@ function applyPriceModifiers(
     mult *= 1.2;
   }
 
-  if (equippedChipIds.includes('chip_bus_discount_relay')) {
-    mult *= 0.92;
+  const discountChips = equippedChipIds.filter((id) => id === 'chip_bus_discount_relay').length;
+  if (discountChips > 0) {
+    mult *= Math.pow(0.92, discountChips);
   }
 
-  return Math.max(5, Math.round(baseCost * mult));
+  // Hard anti-inflation discount floor: max -35% total discount
+  const clampedMult = Math.max(0.65, mult);
+  return Math.max(12, Math.round(baseCost * clampedMult));
 }
 
 export function generateShopOfferings(
@@ -271,8 +276,9 @@ export function generateShopOfferings(
     for (const skill of registry.getAllSkills()) {
       if (equippedIds.has(skill.id)) continue;
       if (isSkillForbiddenForCore(skill, core)) continue;
+      const badge = formatSkillBadge(skill.id, skill.name);
       const cost = applyPriceModifiers(
-        skill.shopCost,
+        Math.max(30, skill.shopCost),
         state.wave,
         core,
         'rare',
@@ -284,9 +290,9 @@ export function generateShopOfferings(
         item: {
           kind: 'skill_new',
           refId: skill.id,
-          title: skill.name,
-          subtitle: `NEW AUXILIARY (${skill.element.toUpperCase()})`,
-          description: skill.description,
+          title: badge,
+          subtitle: '新副武',
+          description: `${badge} 裝備至副技能槽`,
           cost,
           rarity: 'rare',
           tags: [...skill.tags],
@@ -301,7 +307,8 @@ export function generateShopOfferings(
     const skill = registry.getSkill(eq.skillId);
     if (!skill) continue;
     const isPrimary = eq.skillId === state.primarySkill.skillId;
-    const upgradeBaseCost = Math.round(skill.shopCost * (0.85 + eq.level * 0.25));
+    const badge = formatSkillBadge(skill.id, skill.name);
+    const upgradeBaseCost = Math.round(24 + eq.level * 6);
     const cost = applyPriceModifiers(
       upgradeBaseCost,
       state.wave,
@@ -315,9 +322,9 @@ export function generateShopOfferings(
       item: {
         kind: 'skill_upgrade',
         refId: skill.id,
-        title: `${skill.name} Lv.${eq.level + 1}`,
-        subtitle: isPrimary ? 'PRIMARY UPGRADE' : 'AUXILIARY UPGRADE',
-        description: `Upgrades ${skill.name} to Lv.${eq.level + 1} (+22% base damage & scaling).`,
+        title: `${badge} Lv.${eq.level + 1}`,
+        subtitle: isPrimary ? '主武升階' : '副武升階',
+        description: `${badge} 傷 +22%`,
         cost,
         rarity: eq.level >= 4 ? 'epic' : 'rare',
         tags: [...skill.tags],
@@ -331,6 +338,7 @@ export function generateShopOfferings(
     const skill = registry.getSkill(eq.skillId);
     if (!skill) continue;
     const isPrimary = eq.skillId === state.primarySkill.skillId;
+    const badge = formatSkillBadge(skill.id, skill.name);
 
     for (const chain of skill.chains) {
       const currentStacks = eq.chains[chain.id] ?? 0;
@@ -343,8 +351,9 @@ export function generateShopOfferings(
         : chain.tier === 2
           ? 'epic'
           : 'common';
+      const tieredCost = chain.isKeystone ? 48 : chain.tier === 2 ? 34 : 24;
       const cost = applyPriceModifiers(
-        chain.baseCost,
+        tieredCost,
         state.wave,
         core,
         rarity,
@@ -358,7 +367,6 @@ export function generateShopOfferings(
           ? chainBaseWeight * 0.8
           : chainBaseWeight;
 
-      // MONOLITH-1 boosts primary Chain card weight
       if (isPrimary && core.id === 'monolith_1') {
         weight *= 1.6;
       }
@@ -371,8 +379,8 @@ export function generateShopOfferings(
         item: {
           kind: 'chain',
           refId: chain.id,
-          title: chain.name,
-          subtitle: `${skill.name} CHAIN T${chain.tier}`,
+          title: `${badge} ${chain.name}`,
+          subtitle: chain.isKeystone ? '核心質變' : `進化 T${chain.tier}`,
           description: chain.description,
           cost,
           rarity,
@@ -397,7 +405,7 @@ export function generateShopOfferings(
     if (skillB && !tags.includes(skillB.element)) tags.push(skillB.element);
 
     const cost = applyPriceModifiers(
-      combo.cost,
+      Math.max(46, combo.cost),
       state.wave,
       core,
       'legendary',
@@ -412,8 +420,8 @@ export function generateShopOfferings(
       item: {
         kind: 'combo',
         refId: combo.id,
-        title: combo.name,
-        subtitle: 'CROSS-SKILL COMBO',
+        title: `${formatSkillBadge(combo.skillA)}+${formatSkillBadge(combo.skillB)} ${combo.name}`,
+        subtitle: '跨技連攜',
         description: combo.description,
         cost,
         rarity: 'legendary',
@@ -427,7 +435,7 @@ export function generateShopOfferings(
     for (const hp of registry.getAllHardpoints()) {
       if (ownedHardpoints.has(hp.id)) continue;
       const cost = applyPriceModifiers(
-        hp.cost,
+        Math.max(32, hp.cost),
         state.wave,
         core,
         'epic',
@@ -440,7 +448,7 @@ export function generateShopOfferings(
           kind: 'hardpoint',
           refId: hp.id,
           title: hp.name,
-          subtitle: 'TACTICAL HARDPOINT',
+          subtitle: '防線模組',
           description: hp.description,
           cost,
           rarity: 'epic',
@@ -466,7 +474,7 @@ export function generateShopOfferings(
         kind: 'stat_mod',
         refId: mod.refId,
         title: mod.title,
-        subtitle: 'FIRMWARE OVERCLOCK',
+        subtitle: '系統強化',
         description: mod.description,
         cost,
         rarity: mod.rarity,

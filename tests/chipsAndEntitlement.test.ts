@@ -83,14 +83,14 @@ describe('Adaptive Chip Motherboard, Firmware Cap, Daily Determinism & Entitleme
     const overHardCap = canEquipChip(equipped24, 'chip_lidar_long_range', lookup, 30);
     expect(overHardCap.ok).toBe(false);
 
-    // Duplicate socket without replaceSameSocket=true is rejected
-    const dupSocket = canEquipChip(['chip_cpu_ballistics'], 'chip_cpu_parallel_alu', lookup, 24, false);
-    expect(dupSocket.ok).toBe(false);
+    // v2.0 Socket-free duplicate stacking: same socket & even same chip ID are allowed within 24 TB
+    const dupSocket = canEquipChip(['chip_cpu_ballistics'], 'chip_cpu_parallel_alu', lookup, 24);
+    expect(dupSocket.ok).toBe(true);
+    expect(dupSocket.nextTB).toBe(6);
 
-    // Replacing same socket succeeds within 24 TB
-    const replaceOk = canEquipChip(['chip_cpu_ballistics'], 'chip_cpu_parallel_alu', lookup, 24, true);
-    expect(replaceOk.ok).toBe(true);
-    expect(replaceOk.nextTB).toBe(4);
+    const dupSameChip = canEquipChip(['chip_cpu_ballistics', 'chip_cpu_ballistics'], 'chip_cpu_ballistics', lookup, 24);
+    expect(dupSameChip.ok).toBe(true);
+    expect(dupSameChip.nextTB).toBe(6);
   });
 
   it('enforces 40-node Firmware Tree hard cap (atkPct + hpPct <= 0.25 and maxComputeTB <= 24)', () => {
