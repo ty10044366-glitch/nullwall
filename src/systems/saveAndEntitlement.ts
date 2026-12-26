@@ -110,6 +110,10 @@ export function createDefaultSaveData(): PlayerSaveData {
     highestEndlessWave: 0,
     selectedTheme: 'cyber_neon',
     layoutMode: 'auto',
+    language: 'zh-TW',
+    colorblindPreset: 'normal',
+    fontScalePct: 100,
+    photosensitivitySafeMode: false,
     dailyScoresBase: [],
     dailyScoresOpen: [],
     entitlements: {
@@ -143,7 +147,14 @@ export function deserializeSignedSave(json: string): {
     if (!verifySaveSignature(candidate)) {
       return { ok: false, save: null, reason: 'Save integrity signature mismatch.' };
     }
-    return { ok: true, save: candidate };
+    const hydrated: PlayerSaveData = {
+      ...candidate,
+      language: candidate.language ?? 'zh-TW',
+      colorblindPreset: candidate.colorblindPreset ?? 'normal',
+      fontScalePct: candidate.fontScalePct ?? 100,
+      photosensitivitySafeMode: candidate.photosensitivitySafeMode ?? false,
+    };
+    return { ok: true, save: hydrated };
   } catch {
     return { ok: false, save: null, reason: 'Malformed JSON save data.' };
   }

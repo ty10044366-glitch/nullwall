@@ -87,7 +87,7 @@ export class CombatEngine {
   private wave = 1;
   private totalWaves: number;
   private waveTimerSec = 25;
-  private waveDurationSec = 25;
+  private waveDurationSec = 30;
   private waveElapsedSec = 0;
   private waveTotalEnemies = 19;
   private waveSpawnedEnemies = 0;
@@ -1060,22 +1060,27 @@ export class CombatEngine {
 
     if (this.config.mode === 'boss_rush') {
       this.isBossWave = true;
-      this.waveDurationSec = 120;
+      this.waveDurationSec = 90;
     } else if (waveNum === 10 || waveNum % 20 === 0 || (waveNum > 20 && waveNum % 10 === 0)) {
       this.isBossWave = true;
-      this.waveDurationSec = 120;
+      this.waveDurationSec = 90;
     } else {
       this.isBossWave = false;
-      const clampedW = Math.min(19, Math.max(1, waveNum));
-      this.waveDurationSec = Math.round(25 + ((clampedW - 1) / 18) * 25);
+      this.waveDurationSec = 30;
     }
     this.waveTimerSec = this.waveDurationSec;
 
     // v2.0 Fixed enemy count per wave & strict non-inflationary total shard budget
     const cappedWave = Math.min(30, Math.max(1, waveNum));
+    const mutDesc = this.stageDef.mutatorDesc.toLowerCase();
+    const swarmWaveRestricted = mutDesc.includes('waves 5 and 12');
+    const effectiveSwarmMult =
+      !swarmWaveRestricted || waveNum === 5 || waveNum === 12
+        ? this.stageMutatorFlags.swarmDensityMult
+        : 1.0;
     this.waveTotalEnemies = this.isBossWave
       ? 1 + Math.round(8 + cappedWave * 0.6)
-      : Math.round((16 + cappedWave * 2.8) * this.stageMutatorFlags.swarmDensityMult);
+      : Math.round((16 + cappedWave * 2.8) * effectiveSwarmMult);
     this.waveSpawnedEnemies = 0;
     this.waveShardBudget = Math.round(28 + (cappedWave - 1) * 2.25);
     this.waveShardDistributed = 0;
@@ -1111,17 +1116,20 @@ export class CombatEngine {
       return;
     }
 
-    // Spread fixed enemy spawns smoothly over ~68% of wave duration so early-clear is genuinely achievable
-    const spawnWindowSec = Math.max(8, this.waveDurationSec * (this.isBossWave ? 0.45 : 0.68));
+    // Spread fixed enemy spawns strictly within the first 25.0s so a 5.0s cleanup window is guaranteed
+    const spawnWindowSec = 25;
     const spawnRate = Math.max(0.8, this.waveTotalEnemies / spawnWindowSec);
+    const flushRemaining = this.waveElapsedSec >= 24.5;
 
     this.spawnAccumulator += dt * spawnRate;
     while (
-      this.spawnAccumulator >= 1 &&
+      (flushRemaining || this.spawnAccumulator >= 1) &&
       this.enemies.length < MAX_ENEMIES &&
       this.waveSpawnedEnemies < this.waveTotalEnemies
     ) {
-      this.spawnAccumulator -= 1;
+      if (this.spawnAccumulator >= 1) {
+        this.spawnAccumulator -= 1;
+      }
       const eliteBaseChance =
         (this.wave % 5 === 0 ? 0.25 : this.wave >= 4 ? 0.1 : 0.04) *
         this.stageMutatorFlags.eliteFreqMult;
@@ -1155,7 +1163,7 @@ export class CombatEngine {
     const armorType: EnemyArmorType =
       armors.length > 0 ? this.prng.pick(armors) : 'swarm_poly';
 
-    const baseHp = (61 + w * 34 + Math.pow(w, 2.15) * 14.8) * hpScale;
+    const baseHp = (26 + w * 11 + Math.pow(w, 1.48) * 4.4) * hpScale;
     const armorHpMult =
       armorType === 'armored_hex'
         ? 1.3
@@ -1170,7 +1178,7 @@ export class CombatEngine {
       Math.round(
         baseHp *
           armorHpMult *
-          (isElite ? 3.5 : 1.0) *
+          (isElite ? 2.4 : 1.0) *
           this.stageDef.hpMultiplier *
           threatHpMult *
           endlessMult *
@@ -1257,7 +1265,7 @@ export class CombatEngine {
     const threatHpMult = 1 + this.config.threatLevel * 0.18;
     const endlessMult = this.wave > 20 ? Math.pow(1.12, this.wave - 20) : 1;
     const mutHp = this.activeMutatorDef?.enemyHpMult ?? 1;
-    const waveBossScale = isMidBoss ? 1.05 : 3.2;
+    const waveBossScale = isMidBoss ? 0.65 : 1.75;
 
     const maxHp = Math.max(
       1200,

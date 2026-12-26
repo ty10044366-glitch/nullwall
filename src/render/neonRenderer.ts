@@ -543,6 +543,42 @@ export class NeonRenderer {
     }
     ctx.stroke();
 
+    // Layer 0 Tactical Oscilloscope Coordinate Ticks (200u intervals along 1000x1400 border)
+    const tickLen = Math.max(4, 10 * this.scale);
+    ctx.save();
+    ctx.strokeStyle = palette.gridMajor;
+    ctx.fillStyle = palette.gridMajor;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = Math.max(1, 1.5 * this.scale);
+    ctx.font = `600 ${Math.max(7, Math.round(10 * this.scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.beginPath();
+    for (let ax = 200; ax < ARENA_WIDTH; ax += 200) {
+      const sx = this.toX(ax);
+      ctx.moveTo(sx, y0);
+      ctx.lineTo(sx, y0 + tickLen);
+      ctx.moveTo(sx, y0 + h - tickLen);
+      ctx.lineTo(sx, y0 + h);
+    }
+    for (let ay = 200; ay < ARENA_HEIGHT; ay += 200) {
+      const sy = this.toY(ay);
+      ctx.moveTo(x0, sy);
+      ctx.lineTo(x0 + tickLen, sy);
+      ctx.moveTo(x0 + w - tickLen, sy);
+      ctx.lineTo(x0 + w, sy);
+    }
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let ay = 200; ay < ARENA_HEIGHT; ay += 200) {
+      ctx.fillText(`Y${ay}`, x0 + tickLen + 3 * this.scale, this.toY(ay));
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (let ax = 200; ax < ARENA_WIDTH; ax += 200) {
+      ctx.fillText(`X${ax}`, this.toX(ax), y0 + tickLen + 2 * this.scale);
+    }
+    ctx.restore();
+
     // Danger Proximity Zone (Y = 180..400)
     const dangerTopY = this.toY(DANGER_ZONE_Y);
     const dangerBotY = this.toY(FIREWALL_Y);

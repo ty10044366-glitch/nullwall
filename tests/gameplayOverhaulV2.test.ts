@@ -73,10 +73,10 @@ describe('Gameplay Overhaul v2.0 — Fixed Waves, Anti-Inflation, Lead Aiming & 
     // High stage hpMultiplier + SWARMHOST-7 with no aux ensures timeout carry-over
     const engine = new CombatEngine(
       {
-        coreId: 'monolith_1',
-        stageId: 30, // Sector 5 high HP guarantees survivors at wave 1 timeout
+        coreId: 'swarmhost_7',
+        stageId: 30, // Sector 5 high HP guarantees survivors at wave 1 timeout (30s)
         mode: 'campaign',
-        threatLevel: 5,
+        threatLevel: 15,
         seed: 99999,
         equippedChipIds: [],
         firmwareLevels: {},
@@ -85,7 +85,7 @@ describe('Gameplay Overhaul v2.0 — Fixed Waves, Anti-Inflation, Lead Aiming & 
       registry,
     );
 
-    for (let i = 0; i < 60 * 30; i++) {
+    for (let i = 0; i < 60 * 32; i++) {
       if (engine.getSnapshot().phase !== 'combat') break;
       engine.step(1 / 60);
     }

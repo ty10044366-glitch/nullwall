@@ -57,6 +57,18 @@ export type GameMode = 'campaign' | 'endless' | 'daily_base' | 'daily_open' | 'b
 export type VisualThemeId = 'cyber_neon' | 'retro_crt' | 'outrun_sunset';
 export type LayoutMode = 'auto' | 'pc_landscape' | 'mobile_portrait';
 export type ColorblindPreset = 'normal' | 'protanopia' | 'deuteranopia' | 'tritanopia';
+export type LanguageCode = 'zh-TW' | 'en';
+export type AttackModeTag =
+  | 'direct'
+  | 'beam'
+  | 'lob'
+  | 'homing'
+  | 'field'
+  | 'summon'
+  | 'bounce'
+  | 'boomerang'
+  | 'sweep';
+export type DamageScopeTag = 'single' | 'aoe' | 'pierce' | 'chain';
 
 export const ELEMENT_COLORS: Record<ElementType, string> = {
   kinetic: '#E2E8F0',
@@ -114,10 +126,61 @@ export const SKILL_ZH_NAMES: Record<string, string> = {
   permafrost_zone: '永凍域',
 };
 
+export const SKILL_EN_SHORT_NAMES: Record<string, string> = {
+  autocannon: 'Autocannon',
+  phantom_dart: 'Dart',
+  siege_mortar: 'Mortar',
+  napalm_missile: 'Napalm',
+  blaze_saw: 'Blaze Saw',
+  arc_orb: 'Arc Orb',
+  bounce_capacitor: 'Capacitor',
+  pulse_beam: 'Pulse Beam',
+  focus_lance: 'Focus Lance',
+  stasis_field: 'Stasis',
+  vortex_well: 'Vortex',
+  matrix_drone: 'Drone',
+  cryo_lance: 'Cryo Lance',
+  frost_nova_mortar: 'Frost Mortar',
+  glacial_prism: 'Glacial Prism',
+  permafrost_zone: 'Permafrost',
+};
+
+export const SKILL_TAXONOMY: Record<
+  string,
+  { element: ElementType; attackMode: AttackModeTag; damageScope: DamageScopeTag }
+> = {
+  autocannon: { element: 'kinetic', attackMode: 'direct', damageScope: 'pierce' },
+  phantom_dart: { element: 'kinetic', attackMode: 'boomerang', damageScope: 'pierce' },
+  siege_mortar: { element: 'kinetic', attackMode: 'lob', damageScope: 'aoe' },
+  napalm_missile: { element: 'thermal', attackMode: 'homing', damageScope: 'aoe' },
+  blaze_saw: { element: 'thermal', attackMode: 'sweep', damageScope: 'aoe' },
+  arc_orb: { element: 'voltaic', attackMode: 'sweep', damageScope: 'chain' },
+  bounce_capacitor: { element: 'voltaic', attackMode: 'bounce', damageScope: 'aoe' },
+  pulse_beam: { element: 'photonic', attackMode: 'beam', damageScope: 'pierce' },
+  focus_lance: { element: 'photonic', attackMode: 'beam', damageScope: 'single' },
+  stasis_field: { element: 'graviton', attackMode: 'field', damageScope: 'aoe' },
+  vortex_well: { element: 'graviton', attackMode: 'field', damageScope: 'aoe' },
+  matrix_drone: { element: 'graviton', attackMode: 'summon', damageScope: 'single' },
+  cryo_lance: { element: 'cryo', attackMode: 'direct', damageScope: 'pierce' },
+  frost_nova_mortar: { element: 'cryo', attackMode: 'lob', damageScope: 'aoe' },
+  glacial_prism: { element: 'cryo', attackMode: 'beam', damageScope: 'chain' },
+  permafrost_zone: { element: 'cryo', attackMode: 'field', damageScope: 'aoe' },
+};
+
 /** Unified [skill_icon+skill] formatter mandated across all UI/shop/combat text */
-export function formatSkillBadge(skillId: string, fallbackName?: string): string {
+export function formatSkillBadge(
+  skillId: string,
+  fallbackNameOrLang?: string,
+  lang?: LanguageCode
+): string {
   const icon = SKILL_ICONS[skillId] ?? '◈';
-  const name = SKILL_ZH_NAMES[skillId] ?? fallbackName ?? skillId;
+  const resolvedLang: LanguageCode =
+    lang ??
+    (fallbackNameOrLang === 'en' || fallbackNameOrLang === 'zh-TW' ? fallbackNameOrLang : 'zh-TW');
+  const fallbackName =
+    fallbackNameOrLang === 'en' || fallbackNameOrLang === 'zh-TW' ? undefined : fallbackNameOrLang;
+  const nameMap = resolvedLang === 'en' ? SKILL_EN_SHORT_NAMES : SKILL_ZH_NAMES;
+  const name = nameMap[skillId] ?? fallbackName ?? skillId;
   return `[${icon} ${name}]`;
 }
 
@@ -560,6 +623,10 @@ export interface PlayerSaveData {
   highestEndlessWave: number;
   selectedTheme: VisualThemeId;
   layoutMode: LayoutMode;
+  language?: LanguageCode;
+  colorblindPreset?: ColorblindPreset;
+  fontScalePct?: number;
+  photosensitivitySafeMode?: boolean;
   dailyScoresBase: Array<{ date: string; score: number; wave: number; coreId: string; buildCode: string }>;
   dailyScoresOpen: Array<{ date: string; score: number; wave: number; coreId: string; buildCode: string }>;
   entitlements: EntitlementState;

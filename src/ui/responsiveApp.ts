@@ -31,17 +31,22 @@ import {
   signSaveData,
   type BuildCodePayload,
 } from '../systems/saveAndEntitlement.ts';
+import { getArmorIntel, getSkillTaxonomyLabels, t } from '../systems/i18n.ts';
 import {
   CHIP_MOTHERBOARD_MAX_TB,
+  CVD_ELEMENT_PALETTES,
   ELEMENT_COLORS,
+  ELEMENT_GLYPHS,
   FIRMWARE_MAX_STAT_BOOST,
   formatSkillBadge,
   type AdaptiveChipDef,
   type ChipSocketType,
+  type ColorblindPreset,
   type ElementType,
   type FirmwareNodeDef,
   type GameMode,
   type GameSnapshot,
+  type LanguageCode,
   type LayoutMode,
   type PlayerSaveData,
   type RunConfig,
@@ -122,8 +127,16 @@ export class NullwallApp {
   private paused = false;
   private gameSpeed: 1 | 2 | 4 = 1;
   private screenShakeEnabled = true;
-  private hitStopFlashEnabled = true;
+  private hitStopFlashEnabled = false;
   private reducedMotion = false;
+  private lang: LanguageCode = 'zh-TW';
+  private colorblindPreset: ColorblindPreset = 'normal';
+  private fontScalePct = 100;
+  private photosensitivitySafeMode = false;
+  private allyVfxOpacity = 1.0;
+  private scanlinesEnabled = true;
+  private clearAllConfirmUntilMs = 0;
+  private enemyIntelStageId: number | null = null;
   private onboardingDismissed = false;
   private buildInspectorOpen = false;
   private inspectedBuildInput = '';
@@ -131,7 +144,7 @@ export class NullwallApp {
   private inspectedBuildError: string | null = null;
   private lastRenderedPhase: GameSnapshot['phase'] | null = null;
   private runRewardsClaimed = false;
-  private lastRunRewards: { neural: number; flux: number; dailyNote?: string } = {
+  private lastRunRewards: { neural: number; flux: number; firstClearBonus?: boolean; dailyNote?: string } = {
     neural: 0,
     flux: 0,
   };
@@ -153,9 +166,23 @@ export class NullwallApp {
     this.save = this.loadSave();
     this.activeRegistry = this.buildActiveRegistry();
 
+    // Restore persisted v1.3 / v2.1 language & accessibility preferences
+    this.lang = this.save.language ?? 'zh-TW';
+    this.colorblindPreset = this.save.colorblindPreset ?? 'normal';
+    this.fontScalePct = this.save.fontScalePct ?? 100;
+    this.photosensitivitySafeMode = Boolean(this.save.photosensitivitySafeMode);
+    if (this.photosensitivitySafeMode) {
+      this.reducedMotion = true;
+      this.screenShakeEnabled = false;
+      this.hitStopFlashEnabled = false;
+      this.scanlinesEnabled = false;
+    }
+
     // Auto-detect OS reduced motion preference
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.reducedMotion = true;
+      }
     }
     try {
       this.onboardingDismissed = window.localStorage.getItem(ONBOARD_DISMISSED_KEY) === '1';
@@ -177,6 +204,7 @@ export class NullwallApp {
     window.addEventListener('resize', this.onWindowResizeBound);
 
     this.applyThemeToDocument();
+    this.applyAccessibilityToDocument();
     this.renderApp();
   }
 
@@ -246,6 +274,136 @@ export class NullwallApp {
     this.renderer?.setTheme(theme);
   }
 
+  private applyAccessibilityToDocument(): void {
+    const scale = Math.max(1, Math.min(1.5, this.fontScalePct / 100));
+    document.documentElement.style.setProperty('--nw-font-scale', scale.toFixed(2));
+    document.documentElement.setAttribute('data-font-scale-lg', this.fontScalePct >= 130 ? 'true' : 'false');
+    this.renderer?.setOptions({
+      colorblindPreset: this.colorblindPreset,
+      allyVfxOpacity: this.allyVfxOpacity,
+      scanlinesEnabled: this.scanlinesEnabled,
+      screenShakeEnabled: this.screenShakeEnabled,
+      hitStopFlashEnabled: this.hitStopFlashEnabled,
+      reducedMotion: this.reducedMotion,
+    });
+  }
+
+  private rerenderHubPreservingScroll(): void {
+    const prevScroll = this.root.querySelector<HTMLElement>('.nw-hub-wrap')?.scrollTop ?? 0;
+    this.renderHubScreen();
+    const wrap = this.root.querySelector<HTMLElement>('.nw-hub-wrap');
+    if (wrap) wrap.scrollTop = prevScroll;
+  }
+
+  private renderSkillTaxonomyHtml(skillId: string): string {
+    const tax = getSkillTaxonomyLabels(skillId, this.lang);
+    const palette = CVD_ELEMENT_PALETTES[this.colorblindPreset];
+    const elColor = palette[tax.element];
+    const glyph = ELEMENT_GLYPHS[tax.element];
+    return `
+      <div class="nw-skill-taxonomy">
+        <span class="nw-tax-pill" style="border-color:${elColor};color:${elColor}">${glyph} ${escapeHtml(tax.elementLabel)}</span>
+        <span class="nw-tax-pill nw-tax-mode">${escapeHtml(tax.attackLabel)}</span>
+        <span class="nw-tax-pill nw-tax-scope">${escapeHtml(tax.scopeLabel)}</span>
+      </div>
+    `;
+  }
+
+  private renderEnemyIntelModal(stageId: number): string {
+    const stage = this.fullRegistry.getStage(stageId) ?? this.activeRegistry.getStage(stageId);
+    if (!stage) return '';
+    const boss = this.fullRegistry.getBoss(stage.bossId);
+    const palette = CVD_ELEMENT_PALETTES[this.colorblindPreset];
+
+    const armorCards = stage.primaryArmors
+      .map((armor) => {
+        const intel = getArmorIntel(armor, this.lang);
+        const weakHtml =
+          intel.weaknesses.length > 0
+            ? intel.weaknesses
+                .map((el) => {
+                  const lbl = getSkillTaxonomyLabels(
+                    el === 'kinetic'
+                      ? 'autocannon'
+                      : el === 'thermal'
+                        ? 'napalm_missile'
+                        : el === 'voltaic'
+                          ? 'arc_orb'
+                          : el === 'photonic'
+                            ? 'pulse_beam'
+                            : el === 'graviton'
+                              ? 'stasis_field'
+                              : 'cryo_lance',
+                    this.lang
+                  ).elementLabel;
+                  return `<span class="nw-tax-pill" style="border-color:${palette[el]};color:${palette[el]}">${ELEMENT_GLYPHS[el]} ${escapeHtml(lbl)} +35%</span>`;
+                })
+                .join('')
+            : `<span class="nw-card-sub">${t('intel.none', this.lang)}</span>`;
+        const resistHtml =
+          intel.resistances.length > 0
+            ? intel.resistances
+                .map((el) => {
+                  const lbl = getSkillTaxonomyLabels(
+                    el === 'kinetic'
+                      ? 'autocannon'
+                      : el === 'thermal'
+                        ? 'napalm_missile'
+                        : el === 'voltaic'
+                          ? 'arc_orb'
+                          : el === 'photonic'
+                            ? 'pulse_beam'
+                            : el === 'graviton'
+                              ? 'stasis_field'
+                              : 'cryo_lance',
+                    this.lang
+                  ).elementLabel;
+                  return `<span class="nw-tax-pill" style="border-color:#ff5e5b;color:#ff5e5b">${ELEMENT_GLYPHS[el]} ${escapeHtml(lbl)} -20%</span>`;
+                })
+                .join('')
+            : `<span class="nw-card-sub">${t('intel.none', this.lang)}</span>`;
+        return `
+          <div class="nw-card">
+            <div class="nw-card-head">
+              <div class="nw-card-title">${escapeHtml(intel.name)}</div>
+              <span class="nw-tag">${intel.sides} ${t('intel.sides', this.lang)}</span>
+            </div>
+            <div class="nw-desc"><strong>${t('intel.trait', this.lang)}:</strong> ${escapeHtml(intel.trait)}</div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+              <span class="nw-card-sub">${t('intel.weakness', this.lang)}:</span>${weakHtml}
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+              <span class="nw-card-sub">${t('intel.resistance', this.lang)}:</span>${resistHtml}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="nw-overlay" data-action="close-enemy-intel-backdrop">
+        <div class="nw-modal" style="max-width:680px;">
+          <div class="nw-panel-title" style="margin-bottom:0;">
+            <span>🔍 ${t('intel.title', this.lang)} — ${t('deploy.stage', this.lang)} ${stage.sector}-${stage.stageInSector}: ${escapeHtml(stage.name)}</span>
+            <button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="close-enemy-intel">✕</button>
+          </div>
+          <div class="nw-grid-2">${armorCards}</div>
+          ${
+            boss
+              ? `<div class="nw-card" style="border-color:var(--nw-danger);">
+                  <div class="nw-card-head">
+                    <div class="nw-card-title" style="color:var(--nw-danger);">BOSS // ${escapeHtml(boss.name)}</div>
+                    <span class="nw-tag">SECTOR 0${boss.sector}</span>
+                  </div>
+                  <div class="nw-desc">${formatSemanticRichText(boss.description, this.colorblindPreset)}</div>
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  }
+
   private showToast(msg: string): void {
     if (!this.toastEl) {
       const el = document.createElement('div');
@@ -298,8 +456,11 @@ export class NullwallApp {
             <button class="nw-seg-btn ${lm === 'pc_landscape' ? 'active' : ''}" data-action="layout" data-layout="pc_landscape">PC 16:9</button>
             <button class="nw-seg-btn ${lm === 'mobile_portrait' ? 'active' : ''}" data-action="layout" data-layout="mobile_portrait">MOBILE 9:19.5</button>
           </div>
+          <button class="nw-btn nw-btn-ghost nw-btn-sm" data-action="toggle-lang" title="Switch Language">
+            ${this.lang === 'zh-TW' ? '繁中 / EN' : 'EN / 繁中'}
+          </button>
           <button class="nw-btn nw-btn-ghost nw-btn-sm" data-action="toggle-mute">
-            ${audioState.muted ? '🔇 MUTED' : '🔊 AUDIO'}
+            ${audioState.muted ? `🔇 ${t('settings.mute', this.lang)}` : '🔊 AUDIO'}
           </button>
           ${
             this.screen === 'battle'
@@ -343,28 +504,22 @@ export class NullwallApp {
             <section class="nw-hero">
               <h1 class="nw-hero-logo">N U L L // W A L L</h1>
               <div class="nw-four-zero-bar">
-                <span>✦ 四零承諾</span>
-                <span>零抽卡</span>
-                <span>·</span>
-                <span>零廣告</span>
-                <span>·</span>
-                <span>零體力</span>
-                <span>·</span>
-                <span>零數值付費</span>
+                <span>✦ ${t('store.four_zero', this.lang)}</span>
               </div>
             </section>
 
             <nav class="nw-nav-tabs">
-              <button class="nw-nav-tab ${this.hubTab === 'deploy' ? 'active' : ''}" data-action="hub-tab" data-tab="deploy">01 部署</button>
-              <button class="nw-nav-tab ${this.hubTab === 'cores' ? 'active' : ''}" data-action="hub-tab" data-tab="cores">02 核心</button>
-              <button class="nw-nav-tab ${this.hubTab === 'workshop' ? 'active' : ''}" data-action="hub-tab" data-tab="workshop">03 插件／韌體</button>
-              <button class="nw-nav-tab ${this.hubTab === 'store' ? 'active' : ''}" data-action="hub-tab" data-tab="store">04 擴充／設定</button>
+              <button class="nw-nav-tab ${this.hubTab === 'deploy' ? 'active' : ''}" data-action="hub-tab" data-tab="deploy">01 ${t('hub.deploy', this.lang)}</button>
+              <button class="nw-nav-tab ${this.hubTab === 'cores' ? 'active' : ''}" data-action="hub-tab" data-tab="cores">02 ${t('hub.cores', this.lang)}</button>
+              <button class="nw-nav-tab ${this.hubTab === 'workshop' ? 'active' : ''}" data-action="hub-tab" data-tab="workshop">03 ${t('hub.chips', this.lang)}／${t('hub.firmware', this.lang)}</button>
+              <button class="nw-nav-tab ${this.hubTab === 'store' ? 'active' : ''}" data-action="hub-tab" data-tab="store">04 ${t('hub.store', this.lang)}／${t('hub.settings', this.lang)}</button>
             </nav>
 
             ${bodyHtml}
           </div>
         </main>
         ${this.buildInspectorOpen ? this.renderBuildInspectorModal() : ''}
+        ${this.enemyIntelStageId !== null ? this.renderEnemyIntelModal(this.enemyIntelStageId) : ''}
       </div>
     `;
 
@@ -421,10 +576,13 @@ export class NullwallApp {
             ? `<div class="nw-card" style="margin-top:12px;">
                 <div class="nw-card-head">
                   <div>
-                    <div class="nw-card-title">STAGE ${selectedStage.sector}-${selectedStage.stageInSector}: ${escapeHtml(selectedStage.name)}</div>
+                    <div class="nw-card-title">${t('deploy.stage', this.lang)} ${selectedStage.sector}-${selectedStage.stageInSector}: ${escapeHtml(selectedStage.name)}</div>
                     <div class="nw-card-sub">${escapeHtml(selectedStage.sectorName)} · Boss: ${escapeHtml(this.activeRegistry.getBoss(selectedStage.bossId)?.name ?? selectedStage.bossId)}</div>
                   </div>
-                  <span class="nw-tag">${selectedStage.totalWaves} WAVES</span>
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <button class="nw-btn nw-btn-sm nw-btn-ghost" data-action="open-enemy-intel" data-stage="${selectedStage.id}">🔍 ${t('deploy.intel', this.lang)}</button>
+                    <span class="nw-tag">${selectedStage.totalWaves} WAVES</span>
+                  </div>
                 </div>
                 <div class="nw-desc">${escapeHtml(selectedStage.mutatorDesc)}</div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
@@ -589,9 +747,10 @@ export class NullwallApp {
                 ${isDlc ? 'DLC 1 CRYO' : unlocked ? 'BASE FREE' : 'LOCKED'}
               </span>
             </div>
-            <div class="nw-desc"><strong>Primary:</strong> ${escapeHtml(primarySkill?.name ?? core.primaryWeaponId)} · <strong>Overdrive:</strong> ${escapeHtml(core.overdrive.name)}</div>
-            <div class="nw-rule-pos">+ ${escapeHtml(core.positiveRuleDesc)}</div>
-            <div class="nw-rule-neg">- ${escapeHtml(core.negativeConstraintDesc)}</div>
+            <div class="nw-desc"><strong>${t('cores.primary', this.lang)}:</strong> ${escapeHtml(formatSkillBadge(core.primaryWeaponId, primarySkill?.name, this.lang))} · <strong>${t('cores.overdrive', this.lang)}:</strong> ${escapeHtml(core.overdrive.name)}</div>
+            ${this.renderSkillTaxonomyHtml(core.primaryWeaponId)}
+            <div class="nw-rule-pos">+ ${formatSemanticRichText(core.positiveRuleDesc, this.colorblindPreset)}</div>
+            <div class="nw-rule-neg">- ${formatSemanticRichText(core.negativeConstraintDesc, this.colorblindPreset, true)}</div>
             <div class="nw-desc" style="font-size:11px;"><strong>Overdrive:</strong> ${escapeHtml(core.overdrive.description)}</div>
             <div style="margin-top:auto;padding-top:6px;display:flex;justify-content:flex-end;">${actionBtn}</div>
           </div>
@@ -699,19 +858,31 @@ export class NullwallApp {
                 </div>
                 <span class="nw-tag">${chip.computeCostTB} TB</span>
               </div>
-              <div class="nw-desc">${formatSemanticRichText(chip.description)}</div>
+              <div class="nw-desc">${formatSemanticRichText(chip.description, this.colorblindPreset)}</div>
               <div style="margin-top:auto;padding-top:6px;">${actions}</div>
             </div>
           `;
         })
         .join('');
 
+      const clearAllPending = Date.now() < this.clearAllConfirmUntilMs;
+      const clearAllLabel = clearAllPending
+        ? this.lang === 'zh-TW'
+          ? '確認清除？'
+          : 'CONFIRM CLEAR?'
+        : this.lang === 'zh-TW'
+          ? '一鍵清除'
+          : 'CLEAR ALL';
+
       return `
         <section class="nw-panel">
           ${subHeader}
           <div class="nw-panel-title">
-            <span>自由算力裝載（不分種類 · 同名可重複疊裝）</span>
-            <span>已裝 ${activeChips.length} 顆 · ${usedTB} / ${fw.maxComputeTB} TB (上限 ${CHIP_MOTHERBOARD_MAX_TB} TB)</span>
+            <span>${this.lang === 'zh-TW' ? '自由算力裝載（不分種類 · 同名可重複疊裝）' : 'FREE COMPUTE MOTHERBOARD (DUPLICATES OK)'}</span>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span>${usedTB} / ${fw.maxComputeTB} TB (${CHIP_MOTHERBOARD_MAX_TB} TB MAX)</span>
+              <button class="nw-btn nw-btn-sm ${clearAllPending ? 'nw-btn-danger' : 'nw-btn-ghost'}" data-action="clear-all-chips" ${activeChips.length > 0 ? '' : 'disabled'}>${clearAllLabel}</button>
+            </div>
           </div>
           <div style="display:flex;align-items:center;margin-bottom:10px;">${pinsHtml}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
@@ -848,19 +1019,63 @@ export class NullwallApp {
 
         <div class="nw-card" style="margin-top:14px;">
           <div class="nw-card-head">
-            <div class="nw-card-title">AUDIO, VFX & ACCESSIBILITY SETTINGS</div>
+            <div class="nw-card-title">${this.lang === 'zh-TW' ? '音訊 5-Bus 混音、視覺無障礙與光敏保護 (Spec v1.3)' : 'AUDIO 5-BUS MIXER, VFX & ACCESSIBILITY (SPEC v1.3)'}</div>
+            <button class="nw-btn nw-btn-sm ${this.photosensitivitySafeMode ? 'nw-btn-primary' : 'nw-btn-danger'}" data-action="toggle-photosafe">
+              ${t('settings.photosafe', this.lang)}: ${this.photosensitivitySafeMode ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="nw-card-sub">${t('settings.cvd', this.lang)}:</span>
+            ${(['normal', 'protanopia', 'deuteranopia', 'tritanopia'] as const)
+              .map(
+                (p) =>
+                  `<button class="nw-btn nw-btn-sm ${this.colorblindPreset === p ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="set-cvd" data-cvd="${p}">${p.toUpperCase()}</button>`
+              )
+              .join('')}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="nw-card-sub">${t('settings.font_scale', this.lang)}:</span>
+            ${([100, 115, 130, 150] as const)
+              .map(
+                (pct) =>
+                  `<button class="nw-btn nw-btn-sm ${this.fontScalePct === pct ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="set-font-scale" data-scale="${pct}">${pct}%</button>`
+              )
+              .join('')}
           </div>
           <div class="nw-slider-row">
-            <span style="min-width:110px;">MUSIC VOLUME</span>
+            <span style="min-width:120px;">ALLY VFX OPACITY</span>
+            <input type="range" min="25" max="100" value="${Math.round(this.allyVfxOpacity * 100)}" class="nw-slider" data-slider="ally-vfx" />
+            <span style="min-width:38px;text-align:right;" data-slider-val="ally-vfx">${Math.round(this.allyVfxOpacity * 100)}%</span>
+          </div>
+          <div class="nw-slider-row">
+            <span style="min-width:120px;">${t('settings.audio_master', this.lang)}</span>
+            <input type="range" min="0" max="100" value="${Math.round(audioState.masterVolume * 100)}" class="nw-slider" data-slider="master" />
+            <span style="min-width:38px;text-align:right;" data-slider-val="master">${Math.round(audioState.masterVolume * 100)}%</span>
+          </div>
+          <div class="nw-slider-row">
+            <span style="min-width:120px;">${t('settings.audio_bgm', this.lang)}</span>
             <input type="range" min="0" max="100" value="${Math.round(audioState.musicVolume * 100)}" class="nw-slider" data-slider="music" />
             <span style="min-width:38px;text-align:right;" data-slider-val="music">${Math.round(audioState.musicVolume * 100)}%</span>
           </div>
           <div class="nw-slider-row">
-            <span style="min-width:110px;">SFX VOLUME</span>
-            <input type="range" min="0" max="100" value="${Math.round(audioState.sfxVolume * 100)}" class="nw-slider" data-slider="sfx" />
-            <span style="min-width:38px;text-align:right;" data-slider-val="sfx">${Math.round(audioState.sfxVolume * 100)}%</span>
+            <span style="min-width:120px;">COMBAT SFX</span>
+            <input type="range" min="0" max="100" value="${Math.round(audioState.combatSfxVolume * 100)}" class="nw-slider" data-slider="combat-sfx" />
+            <span style="min-width:38px;text-align:right;" data-slider-val="combat-sfx">${Math.round(audioState.combatSfxVolume * 100)}%</span>
+          </div>
+          <div class="nw-slider-row">
+            <span style="min-width:120px;">ALERTS SFX</span>
+            <input type="range" min="0" max="100" value="${Math.round(audioState.alertsVolume * 100)}" class="nw-slider" data-slider="alerts-sfx" />
+            <span style="min-width:38px;text-align:right;" data-slider-val="alerts-sfx">${Math.round(audioState.alertsVolume * 100)}%</span>
+          </div>
+          <div class="nw-slider-row">
+            <span style="min-width:120px;">UI SFX</span>
+            <input type="range" min="0" max="100" value="${Math.round(audioState.uiSfxVolume * 100)}" class="nw-slider" data-slider="ui-sfx" />
+            <span style="min-width:38px;text-align:right;" data-slider-val="ui-sfx">${Math.round(audioState.uiSfxVolume * 100)}%</span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+            <button class="nw-btn nw-btn-sm ${audioState.monoAudio ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="toggle-mono">MONO AUDIO: ${audioState.monoAudio ? 'ON' : 'OFF'}</button>
+            <button class="nw-btn nw-btn-sm ${audioState.nightMode ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="toggle-night">NIGHT MODE: ${audioState.nightMode ? 'ON' : 'OFF'}</button>
+            <button class="nw-btn nw-btn-sm ${this.scanlinesEnabled ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="toggle-scanlines">SCANLINES: ${this.scanlinesEnabled ? 'ON' : 'OFF'}</button>
             <button class="nw-btn nw-btn-sm ${this.screenShakeEnabled ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="toggle-shake">SCREEN SHAKE: ${this.screenShakeEnabled ? 'ON' : 'OFF'}</button>
             <button class="nw-btn nw-btn-sm ${this.hitStopFlashEnabled ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="toggle-hitstop">HIT-STOP FLASH: ${this.hitStopFlashEnabled ? 'ON' : 'OFF'}</button>
             <button class="nw-btn nw-btn-sm ${this.reducedMotion ? 'nw-btn-primary' : 'nw-btn-ghost'}" data-action="toggle-reduced-motion">REDUCED MOTION: ${this.reducedMotion ? 'ON' : 'OFF'}</button>
@@ -1103,7 +1318,7 @@ export class NullwallApp {
                 <div id="nw-dps-list"></div>
               </div>
               <div class="nw-widget">
-                <div class="nw-widget-title"><span>TAG SYNERGIES (2 / 4 / 6)</span></div>
+                <div class="nw-widget-title"><span>${t('shop.synergy', this.lang)} (2 / 3 / 4)</span></div>
                 <div id="nw-synergy-list" class="nw-synergy-list"></div>
               </div>
               <div class="nw-widget">
@@ -1258,6 +1473,9 @@ export class NullwallApp {
     this.renderer?.destroy();
     this.renderer = new NeonRenderer(canvas, {
       theme,
+      colorblindPreset: this.colorblindPreset,
+      allyVfxOpacity: this.allyVfxOpacity,
+      scanlinesEnabled: this.scanlinesEnabled,
       screenShakeEnabled: this.screenShakeEnabled,
       hitStopFlashEnabled: this.hitStopFlashEnabled,
       reducedMotion: this.reducedMotion,
@@ -1434,7 +1652,7 @@ export class NullwallApp {
         return `
           <div class="nw-dps-row">
             <div class="nw-dps-head">
-              <span style="color:${color}">${escapeHtml(formatSkillBadge(st.skillId, def?.name))} Lv.${st.level}</span>
+              <span style="color:${color}">${escapeHtml(formatSkillBadge(st.skillId, def?.name, this.lang))} Lv.${st.level}</span>
               <span>${dps}/s (${pct.toFixed(0)}%)</span>
             </div>
             <div class="nw-dps-bar"><div class="nw-dps-fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>
@@ -1499,8 +1717,8 @@ export class NullwallApp {
     const refs = this.battleRefs;
     if (!refs || !this.engine) return;
 
-    const interestCap = snap.interestCap;
-    const nextInterest = Math.min(Math.floor(snap.shards / 10), interestCap);
+    const prevOverlayScroll = refs.overlayHost.querySelector<HTMLElement>('.nw-overlay')?.scrollTop ?? 0;
+
     const lockedCount = snap.shopItems.filter((it) => it.locked && !it.purchased).length;
     const equippedSkillIds = new Set<string>([
       snap.primarySkill.skillId,
@@ -1514,17 +1732,28 @@ export class NullwallApp {
         const canLock = item.locked || lockedCount < snap.maxLocksAllowed;
         const tagsHtml = item.tags
           .slice(0, 3)
-          .map((t: SkillTag) => `<span class="nw-tag">${escapeHtml(t)}</span>`)
+          .map((tag: SkillTag) => `<span class="nw-tag">${escapeHtml(tag)}</span>`)
           .join('');
 
-        // Tag Synergy Breakpoint Badges & Combo Recipe Hints
+        // Resolve skillId for 3-Dimension Skill Taxonomy Strip
+        let taxonomySkillId: string | null = null;
+        if (item.kind === 'skill_new' || item.kind === 'skill_upgrade') {
+          taxonomySkillId = item.refId;
+        } else if (item.kind === 'chain') {
+          const allSkills = this.fullRegistry.getAllSkills();
+          const owner = allSkills.find((sk) => sk.chains.some((c) => c.id === item.refId));
+          if (owner) taxonomySkillId = owner.id;
+        }
+        const taxonomyHtml = taxonomySkillId ? this.renderSkillTaxonomyHtml(taxonomySkillId) : '';
+
+        // Tag Synergy Breakpoint Badges (2 / 3 / 4) & Combo Recipe Hints
         const hints: string[] = [];
         if (item.kind === 'skill_new' || item.kind === 'hardpoint') {
           for (const el of ELEMENT_LIST) {
             if (item.tags.includes(el)) {
               const cur = snap.tagCounts[el] ?? 0;
               const next = cur + 1;
-              const milestone = next === 2 || next === 4 || next === 6 ? ' ★' : '';
+              const milestone = next === 2 || next === 3 || next === 4 ? ' ★' : '';
               hints.push(`<span class="nw-shop-hint nw-shop-syn-hint">${el.toUpperCase()} ${cur}→${next}${milestone}</span>`);
             }
           }
@@ -1539,8 +1768,8 @@ export class NullwallApp {
                   ? combo.skillA
                   : null;
             if (partnerId && equippedSkillIds.has(partnerId)) {
-              const partnerBadge = formatSkillBadge(partnerId, this.fullRegistry.getSkill(partnerId)?.name);
-              hints.push(`<span class="nw-shop-hint">⚡ 連攜 ${escapeHtml(partnerBadge)}</span>`);
+              const partnerBadge = formatSkillBadge(partnerId, this.fullRegistry.getSkill(partnerId)?.name, this.lang);
+              hints.push(`<span class="nw-shop-hint">⚡ ${t('shop.combo', this.lang)} ${escapeHtml(partnerBadge)}</span>`);
               break;
             }
           }
@@ -1554,15 +1783,16 @@ export class NullwallApp {
                 <span class="nw-tag" style="color:var(--nw-gold);border-color:var(--nw-gold)">◆ ${item.cost}</span>
               </div>
               <div class="nw-card-title">${escapeHtml(item.title)}</div>
-              <div class="nw-desc">${formatSemanticRichText(item.description)}</div>
+              ${taxonomyHtml}
+              <div class="nw-desc">${formatSemanticRichText(item.description, this.colorblindPreset)}</div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;">${tagsHtml}${hints.join('')}</div>
             </div>
-            <div style="display:flex;gap:6px;margin-top:6px;">
+            <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
               <button class="nw-btn nw-btn-sm nw-btn-ghost" data-shop-lock="${item.uid}" ${item.purchased || !canLock ? 'disabled' : ''}>
-                ${item.locked ? '🔒 已鎖' : '🔓 鎖定'}
+                ${item.locked ? `🔒 ${t('shop.locked', this.lang)}` : `🔓 ${t('shop.lock', this.lang)}`}
               </button>
-              <button class="nw-btn nw-btn-sm nw-btn-primary" style="flex:1" data-shop-buy="${item.uid}" ${canBuy ? '' : 'disabled'}>
-                ${item.purchased ? '已購' : `購買 (${item.cost})`}
+              <button class="nw-btn nw-btn-sm nw-btn-primary" style="flex:1;min-width:0;" data-shop-buy="${item.uid}" ${canBuy ? '' : 'disabled'}>
+                ${item.purchased ? t('shop.sold', this.lang) : `${t('shop.buy', this.lang)} (${item.cost})`}
               </button>
             </div>
           </div>
@@ -1574,14 +1804,14 @@ export class NullwallApp {
       snap.auxSkills.length > 0
         ? `
           <div class="nw-shop-aux-strip">
-            <span class="nw-card-sub" style="font-weight:700;">副技能 (${snap.auxSkills.length}/${this.engine.getCoreDef().maxAuxSlots}):</span>
+            <span class="nw-card-sub" style="font-weight:700;">${t('cores.aux_slots', this.lang)} (${snap.auxSkills.length}/${this.engine.getCoreDef().maxAuxSlots}):</span>
             ${snap.auxSkills
               .map((sk) => {
                 const def = this.fullRegistry.getSkill(sk.skillId);
                 return `
                   <span class="nw-shop-aux-chip">
-                    <span>${escapeHtml(formatSkillBadge(sk.skillId, def?.name))} Lv.${sk.level}</span>
-                    <button class="nw-btn nw-btn-sm nw-btn-danger" style="min-height:28px;padding:2px 7px;" data-shop-sell="${sk.skillId}">售出 (+50%)</button>
+                    <span>${escapeHtml(formatSkillBadge(sk.skillId, def?.name, this.lang))} Lv.${sk.level}</span>
+                    <button class="nw-btn nw-btn-sm nw-btn-danger" style="min-height:28px;padding:2px 7px;" data-shop-sell="${sk.skillId}">+50%</button>
                   </span>
                 `;
               })
@@ -1594,35 +1824,40 @@ export class NullwallApp {
     const canReroll = hasFreeReroll || snap.shards >= snap.shopRerollCost;
     const waveStatusBadge =
       snap.lastEarlyClearBonus > 0
-        ? `<span class="nw-tag nw-badge-ok">⚡ 早清獎金 +◆${snap.lastEarlyClearBonus}</span>`
+        ? `<span class="nw-tag nw-badge-ok">⚡ +◆${snap.lastEarlyClearBonus}</span>`
         : snap.carryOverEnemies > 0
-          ? `<span class="nw-tag nw-badge-locked">⚠ 超時 · 殘怪 ${snap.carryOverEnemies} 帶入下波</span>`
-          : `<span class="nw-tag">定額經濟 · 無利息</span>`;
+          ? `<span class="nw-tag nw-badge-locked">⚠ +${snap.carryOverEnemies}</span>`
+          : `<span class="nw-tag">${this.lang === 'zh-TW' ? '定額經濟' : 'FLAT ECON'}</span>`;
 
     refs.overlayHost.innerHTML = `
       <div class="nw-overlay">
         <div class="nw-modal">
           <div class="nw-panel-title" style="margin-bottom:0;">
-            <span>波次商店 — 波次 ${snap.wave} 結算</span>
+            <span>${t('shop.title', this.lang)} — ${t('hud.wave', this.lang)} ${snap.wave}</span>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <span class="nw-currency-pill" style="color:var(--nw-gold)">◆ ${Math.floor(snap.shards)}</span>
               ${waveStatusBadge}
-              <span class="nw-tag">鎖定 ${lockedCount}/${snap.maxLocksAllowed}</span>
+              <span class="nw-tag">${t('shop.lock', this.lang)} ${lockedCount}/${snap.maxLocksAllowed}</span>
             </div>
           </div>
           ${auxPivotHtml}
           <div class="nw-shop-grid">${cardsHtml}</div>
           <div class="nw-shop-footer">
             <button class="nw-btn nw-btn-accent2" data-shop-reroll ${canReroll ? '' : 'disabled'}>
-              ${hasFreeReroll ? `↻ 免費刷新 (${snap.freeRerollsLeft}) [R]` : `↻ 刷新 (◆ ${snap.shopRerollCost}) [R]`}
+              ${hasFreeReroll ? `↻ ${t('shop.free_reroll', this.lang)} (${snap.freeRerollsLeft}) [R]` : `↻ ${t('shop.reroll', this.lang)} (◆ ${snap.shopRerollCost}) [R]`}
             </button>
-            <button class="nw-btn nw-btn-primary" style="min-width:170px;" data-shop-next>
-              下一波 ${snap.wave + 1} ▶
+            <button class="nw-btn nw-btn-primary" data-shop-next>
+              ${t('shop.next_wave', this.lang)} ${snap.wave + 1} ▶
             </button>
           </div>
         </div>
       </div>
     `;
+
+    const nextOverlayEl = refs.overlayHost.querySelector<HTMLElement>('.nw-overlay');
+    if (nextOverlayEl && prevOverlayScroll > 0) {
+      nextOverlayEl.scrollTop = prevOverlayScroll;
+    }
 
     refs.overlayHost.querySelectorAll<HTMLButtonElement>('[data-shop-buy]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1692,14 +1927,26 @@ export class NullwallApp {
 
     if (!this.runRewardsClaimed) {
       this.runRewardsClaimed = true;
-      const neural = Math.max(
-        20,
-        Math.round(snap.stats.highestWave * 14 + snap.stats.totalKills * 0.25 + (isVictory ? 120 : 0))
+      const stageId = this.activeRunConfig.stageId;
+      const stageMultiplier = 1 + (stageId - 1) * 0.08;
+      const isFirstClear =
+        isVictory &&
+        this.activeRunConfig.mode === 'campaign' &&
+        !this.save.clearedStageIds.includes(stageId);
+
+      const firstClearNe = isFirstClear ? 120 + stageId * 16 : 0;
+      const firstClearFlux = isFirstClear ? 90 + stageId * 10 : 0;
+
+      const baseNe = Math.max(
+        Math.round(30 * stageMultiplier),
+        Math.round((snap.stats.highestWave * 14 + snap.stats.totalKills * 0.25 + (isVictory ? 120 : 0)) * stageMultiplier)
       );
-      const flux = Math.max(
-        15,
-        Math.round(snap.stats.highestWave * 10 + snap.stats.combosTriggered * 8 + (isVictory ? 80 : 0))
+      const baseFlux = Math.max(
+        Math.round(22 * stageMultiplier),
+        Math.round((snap.stats.highestWave * 10 + snap.stats.combosTriggered * 8 + (isVictory ? 80 : 0)) * stageMultiplier)
       );
+      const neural = baseNe + firstClearNe;
+      const flux = baseFlux + firstClearFlux;
 
       let nextSave: PlayerSaveData = {
         ...this.save,
@@ -1709,12 +1956,9 @@ export class NullwallApp {
           this.activeRunConfig.mode === 'endless'
             ? Math.max(this.save.highestEndlessWave, snap.stats.highestWave)
             : this.save.highestEndlessWave,
-        clearedStageIds:
-          isVictory &&
-          this.activeRunConfig.mode === 'campaign' &&
-          !this.save.clearedStageIds.includes(this.activeRunConfig.stageId)
-            ? [...this.save.clearedStageIds, this.activeRunConfig.stageId]
-            : this.save.clearedStageIds,
+        clearedStageIds: isFirstClear
+          ? [...this.save.clearedStageIds, stageId]
+          : this.save.clearedStageIds,
       };
 
       let dailyNote: string | undefined;
@@ -1745,7 +1989,7 @@ export class NullwallApp {
       }
 
       this.persistSave(nextSave);
-      this.lastRunRewards = { neural, flux, dailyNote };
+      this.lastRunRewards = { neural, flux, firstClearBonus: isFirstClear, dailyNote };
     }
 
     refs.overlayHost.innerHTML = `
@@ -1817,30 +2061,41 @@ export class NullwallApp {
     const audioState = this.audio.getState();
     const lm = this.save.layoutMode;
 
+    if (this.enemyIntelStageId !== null) {
+      refs.overlayHost.innerHTML = this.renderEnemyIntelModal(this.enemyIntelStageId);
+      refs.overlayHost.querySelector<HTMLButtonElement>('[data-action="close-enemy-intel"]')?.addEventListener('click', () => {
+        this.enemyIntelStageId = null;
+        this.renderPauseOverlay();
+      });
+      return;
+    }
+
     refs.overlayHost.innerHTML = `
       <div class="nw-overlay">
-        <div class="nw-modal" style="max-width:460px;">
-          <div class="nw-panel-title" style="justify-content:center;margin-bottom:0;">SIMULATION PAUSED</div>
+        <div class="nw-modal" style="max-width:480px;">
+          <div class="nw-panel-title" style="justify-content:center;margin-bottom:0;">${t('pause.title', this.lang)}</div>
           <div class="nw-desc" style="text-align:center;">Hotkeys: [Space] Overdrive · [1/2/3] Hardpoints · [F] Speed · [P] Pause · [R] Shop Reroll</div>
 
           <div class="nw-card">
             <div class="nw-slider-row">
-              <span style="min-width:92px;">MUSIC VOL</span>
+              <span style="min-width:92px;">${t('settings.audio_bgm', this.lang)}</span>
               <input type="range" min="0" max="100" value="${Math.round(audioState.musicVolume * 100)}" class="nw-slider" id="nw-pause-music-vol" />
               <span style="min-width:36px;text-align:right;" id="nw-pause-music-val">${Math.round(audioState.musicVolume * 100)}%</span>
             </div>
             <div class="nw-slider-row">
-              <span style="min-width:92px;">SFX VOL</span>
+              <span style="min-width:92px;">${t('settings.audio_sfx', this.lang)}</span>
               <input type="range" min="0" max="100" value="${Math.round(audioState.sfxVolume * 100)}" class="nw-slider" id="nw-pause-sfx-vol" />
               <span style="min-width:36px;text-align:right;" id="nw-pause-sfx-val">${Math.round(audioState.sfxVolume * 100)}%</span>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="nw-btn nw-btn-sm nw-btn-ghost" id="nw-pause-mute">${audioState.muted ? '🔇 MUTED' : '🔊 AUDIO ON'}</button>
+              <button class="nw-btn nw-btn-sm nw-btn-ghost" id="nw-pause-intel">🔍 ${t('deploy.intel', this.lang)}</button>
+              <button class="nw-btn nw-btn-sm nw-btn-ghost" id="nw-pause-mute">${audioState.muted ? `🔇 ${t('settings.mute', this.lang)}` : '🔊 AUDIO'}</button>
+              <button class="nw-btn nw-btn-sm ${this.photosensitivitySafeMode ? 'nw-btn-primary' : 'nw-btn-ghost'}" id="nw-pause-photosafe">${t('settings.photosafe', this.lang)}: ${this.photosensitivitySafeMode ? 'ON' : 'OFF'}</button>
               <button class="nw-btn nw-btn-sm ${this.screenShakeEnabled ? 'nw-btn-primary' : 'nw-btn-ghost'}" id="nw-pause-shake">SHAKE: ${this.screenShakeEnabled ? 'ON' : 'OFF'}</button>
               <button class="nw-btn nw-btn-sm ${this.reducedMotion ? 'nw-btn-primary' : 'nw-btn-ghost'}" id="nw-pause-motion">REDUCED MOTION: ${this.reducedMotion ? 'ON' : 'OFF'}</button>
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <span class="nw-card-sub">LAYOUT PREVIEW</span>
+              <span class="nw-card-sub">${t('settings.layout', this.lang)}</span>
               <div class="nw-seg-group">
                 <button class="nw-seg-btn ${lm === 'auto' ? 'active' : ''}" data-pause-layout="auto">AUTO</button>
                 <button class="nw-seg-btn ${lm === 'pc_landscape' ? 'active' : ''}" data-pause-layout="pc_landscape">PC</button>
@@ -1850,12 +2105,30 @@ export class NullwallApp {
           </div>
 
           <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-            <button class="nw-btn nw-btn-primary" id="nw-resume-btn">▶ RESUME</button>
-            <button class="nw-btn nw-btn-danger" id="nw-pause-hub-btn">RETURN TO HUB</button>
+            <button class="nw-btn nw-btn-primary" id="nw-resume-btn">▶ ${t('pause.resume', this.lang)}</button>
+            <button class="nw-btn nw-btn-danger" id="nw-pause-hub-btn">${t('pause.abort', this.lang)}</button>
           </div>
         </div>
       </div>
     `;
+
+    refs.overlayHost.querySelector<HTMLButtonElement>('#nw-pause-intel')?.addEventListener('click', () => {
+      this.enemyIntelStageId = this.activeRunConfig?.stageId ?? this.selectedStageId;
+      this.renderPauseOverlay();
+    });
+
+    refs.overlayHost.querySelector<HTMLButtonElement>('#nw-pause-photosafe')?.addEventListener('click', () => {
+      this.photosensitivitySafeMode = !this.photosensitivitySafeMode;
+      if (this.photosensitivitySafeMode) {
+        this.reducedMotion = true;
+        this.screenShakeEnabled = false;
+        this.hitStopFlashEnabled = false;
+        this.scanlinesEnabled = false;
+      }
+      this.persistSave({ ...this.save, photosensitivitySafeMode: this.photosensitivitySafeMode });
+      this.applyAccessibilityToDocument();
+      this.renderPauseOverlay();
+    });
 
     refs.overlayHost.querySelector<HTMLInputElement>('#nw-pause-music-vol')?.addEventListener('input', (e) => {
       const val = Number((e.target as HTMLInputElement).value);
@@ -1921,20 +2194,36 @@ export class NullwallApp {
       });
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="toggle-lang"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.lang = this.lang === 'zh-TW' ? 'en' : 'zh-TW';
+        this.persistSave({ ...this.save, language: this.lang });
+        if (this.screen === 'hub') {
+          this.rerenderHubPreservingScroll();
+        } else if (this.engine) {
+          this.renderBattleShell();
+          const snap = this.engine.getSnapshot();
+          if (snap.phase === 'shop') {
+            this.renderShopOverlay(snap);
+          } else if (this.paused) {
+            this.renderPauseOverlay();
+          }
+        }
+      });
+    });
+
     this.root.querySelectorAll<HTMLButtonElement>('[data-action="toggle-mute"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.audio.unlock();
         const nextMuted = !this.audio.getState().muted;
         this.audio.setMuted(nextMuted);
         if (this.screen === 'hub') {
-          this.renderHubScreen();
+          this.rerenderHubPreservingScroll();
         } else {
           this.root
             .querySelectorAll<HTMLButtonElement>('[data-action="toggle-mute"]')
             .forEach((b) => {
-              if (b.textContent?.includes('AUDIO') || b.textContent?.includes('MUTED')) {
-                b.textContent = nextMuted ? '🔇 MUTED' : '🔊 AUDIO';
-              }
+              b.textContent = nextMuted ? `🔇 ${t('settings.mute', this.lang)}` : '🔊 AUDIO';
             });
         }
       });
@@ -2011,6 +2300,21 @@ export class NullwallApp {
       this.launchRun();
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="open-enemy-intel"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const st = Number(btn.dataset['stage'] ?? this.selectedStageId);
+        if (Number.isFinite(st)) {
+          this.enemyIntelStageId = st;
+          this.rerenderHubPreservingScroll();
+        }
+      });
+    });
+
+    this.root.querySelector<HTMLButtonElement>('[data-action="close-enemy-intel"]')?.addEventListener('click', () => {
+      this.enemyIntelStageId = null;
+      this.rerenderHubPreservingScroll();
+    });
+
     this.root.querySelectorAll<HTMLButtonElement>('[data-action="select-core"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const coreId = btn.dataset['core'];
@@ -2023,7 +2327,7 @@ export class NullwallApp {
           });
         }
         this.showToast(`Selected Core: ${this.fullRegistry.getCore(coreId)?.name ?? coreId}`);
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
     });
 
@@ -2042,9 +2346,25 @@ export class NullwallApp {
         const sock = btn.dataset['socket'] as ChipSocketType | 'ALL' | undefined;
         if (sock) {
           this.selectedSocketFilter = sock;
-          this.renderHubScreen();
+          this.rerenderHubPreservingScroll();
         }
       });
+    });
+
+    this.root.querySelector<HTMLButtonElement>('[data-action="clear-all-chips"]')?.addEventListener('click', () => {
+      const now = Date.now();
+      if (now >= this.clearAllConfirmUntilMs) {
+        this.clearAllConfirmUntilMs = now + 3000;
+        this.rerenderHubPreservingScroll();
+        return;
+      }
+      this.clearAllConfirmUntilMs = 0;
+      const sanitized = sanitizeLoadoutForEntitlements(this.save, this.fullRegistry, this.selectedCoreId);
+      const lockedSet = new Set(sanitized.lockedChipIds);
+      const preservedUnentitled = this.save.equippedChipIds.filter((id) => lockedSet.has(id));
+      this.persistSave({ ...this.save, equippedChipIds: preservedUnentitled });
+      this.showToast(this.lang === 'zh-TW' ? '已清除所有已裝載插件' : 'Cleared all equipped chips');
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-action="craft-chip"]').forEach((btn) => {
@@ -2055,7 +2375,7 @@ export class NullwallApp {
         if (res.ok) {
           this.persistSave(res.save);
           this.showToast(`Fabricated ${this.activeRegistry.getChip(chipId)?.name ?? chipId}!`);
-          this.renderHubScreen();
+          this.rerenderHubPreservingScroll();
         } else if (res.reason) {
           this.showToast(res.reason);
         }
@@ -2083,7 +2403,7 @@ export class NullwallApp {
         }
         const nextEquipped = [...this.save.equippedChipIds, chipId];
         this.persistSave({ ...this.save, equippedChipIds: nextEquipped });
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
     });
 
@@ -2099,7 +2419,7 @@ export class NullwallApp {
           ...this.save,
           equippedChipIds: nextEquipped,
         });
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
     });
 
@@ -2115,7 +2435,7 @@ export class NullwallApp {
           equippedChipIds: this.save.equippedChipIds.filter((id) => id !== chipId),
         });
         this.showToast(`Salvaged chip for +${fluxGain} Silicon Flux`);
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
     });
 
@@ -2124,7 +2444,7 @@ export class NullwallApp {
         const branch = btn.dataset['branch'] as FirmwareBranch | undefined;
         if (branch) {
           this.selectedFirmwareBranch = branch;
-          this.renderHubScreen();
+          this.rerenderHubPreservingScroll();
         }
       });
     });
@@ -2145,7 +2465,7 @@ export class NullwallApp {
           },
         });
         this.showToast(`Calibrated ${node.name}`);
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
     });
 
@@ -2164,7 +2484,7 @@ export class NullwallApp {
           ? 'DLC 1: Cryogenic Protocol ENABLED'
           : 'DLC 1 Disabled — Graceful Fallback preserves all saved Cryo items!'
       );
-      this.renderHubScreen();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="toggle-supporter"]')?.addEventListener('click', () => {
@@ -2178,7 +2498,7 @@ export class NullwallApp {
         selectedTheme: nextEnabled ? this.save.selectedTheme : 'cyber_neon',
       });
       this.applyThemeToDocument();
-      this.renderHubScreen();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-action="select-theme"]').forEach((btn) => {
@@ -2188,24 +2508,77 @@ export class NullwallApp {
         if (th !== 'cyber_neon' && !this.save.entitlements.neonSupporterPack) return;
         this.persistSave({ ...this.save, selectedTheme: th });
         this.applyThemeToDocument();
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
+    });
+
+    this.root.querySelector<HTMLButtonElement>('[data-action="toggle-photosafe"]')?.addEventListener('click', () => {
+      this.photosensitivitySafeMode = !this.photosensitivitySafeMode;
+      if (this.photosensitivitySafeMode) {
+        this.reducedMotion = true;
+        this.screenShakeEnabled = false;
+        this.hitStopFlashEnabled = false;
+        this.scanlinesEnabled = false;
+      }
+      this.persistSave({ ...this.save, photosensitivitySafeMode: this.photosensitivitySafeMode });
+      this.applyAccessibilityToDocument();
+      this.rerenderHubPreservingScroll();
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="set-cvd"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset['cvd'] as ColorblindPreset | undefined;
+        if (!preset) return;
+        this.colorblindPreset = preset;
+        this.persistSave({ ...this.save, colorblindPreset: preset });
+        this.applyAccessibilityToDocument();
+        this.rerenderHubPreservingScroll();
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="set-font-scale"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pct = Number(btn.dataset['scale']);
+        if (!Number.isFinite(pct)) return;
+        this.fontScalePct = pct;
+        this.persistSave({ ...this.save, fontScalePct: pct });
+        this.applyAccessibilityToDocument();
+        this.rerenderHubPreservingScroll();
+      });
+    });
+
+    this.root.querySelector<HTMLButtonElement>('[data-action="toggle-mono"]')?.addEventListener('click', () => {
+      this.audio.setMonoAudio(!this.audio.getState().monoAudio);
+      this.rerenderHubPreservingScroll();
+    });
+
+    this.root.querySelector<HTMLButtonElement>('[data-action="toggle-night"]')?.addEventListener('click', () => {
+      this.audio.setNightMode(!this.audio.getState().nightMode);
+      this.rerenderHubPreservingScroll();
+    });
+
+    this.root.querySelector<HTMLButtonElement>('[data-action="toggle-scanlines"]')?.addEventListener('click', () => {
+      this.scanlinesEnabled = !this.scanlinesEnabled;
+      this.applyAccessibilityToDocument();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="toggle-shake"]')?.addEventListener('click', () => {
       this.screenShakeEnabled = !this.screenShakeEnabled;
-      this.renderHubScreen();
+      this.applyAccessibilityToDocument();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="toggle-hitstop"]')?.addEventListener('click', () => {
       this.hitStopFlashEnabled = !this.hitStopFlashEnabled;
-      this.renderHubScreen();
+      this.applyAccessibilityToDocument();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="toggle-reduced-motion"]')?.addEventListener('click', () => {
       this.reducedMotion = !this.reducedMotion;
-      this.renderer?.setOptions({ reducedMotion: this.reducedMotion });
-      this.renderHubScreen();
+      this.applyAccessibilityToDocument();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="restore-purchases"]')?.addEventListener('click', () => {
@@ -2219,6 +2592,21 @@ export class NullwallApp {
       );
     });
 
+    this.root.querySelector<HTMLInputElement>('[data-slider="ally-vfx"]')?.addEventListener('input', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.allyVfxOpacity = val / 100;
+      this.applyAccessibilityToDocument();
+      const lbl = this.root.querySelector('[data-slider-val="ally-vfx"]');
+      if (lbl) lbl.textContent = `${val}%`;
+    });
+
+    this.root.querySelector<HTMLInputElement>('[data-slider="master"]')?.addEventListener('input', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.audio.setMasterVolume(val / 100);
+      const lbl = this.root.querySelector('[data-slider-val="master"]');
+      if (lbl) lbl.textContent = `${val}%`;
+    });
+
     this.root.querySelector<HTMLInputElement>('[data-slider="music"]')?.addEventListener('input', (e) => {
       const val = Number((e.target as HTMLInputElement).value);
       this.audio.setMusicVolume(val / 100);
@@ -2226,21 +2614,35 @@ export class NullwallApp {
       if (lbl) lbl.textContent = `${val}%`;
     });
 
-    this.root.querySelector<HTMLInputElement>('[data-slider="sfx"]')?.addEventListener('input', (e) => {
+    this.root.querySelector<HTMLInputElement>('[data-slider="combat-sfx"]')?.addEventListener('input', (e) => {
       const val = Number((e.target as HTMLInputElement).value);
-      this.audio.setSfxVolume(val / 100);
-      const lbl = this.root.querySelector('[data-slider-val="sfx"]');
+      this.audio.setCombatSfxVolume(val / 100);
+      const lbl = this.root.querySelector('[data-slider-val="combat-sfx"]');
+      if (lbl) lbl.textContent = `${val}%`;
+    });
+
+    this.root.querySelector<HTMLInputElement>('[data-slider="alerts-sfx"]')?.addEventListener('input', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.audio.setAlertsVolume(val / 100);
+      const lbl = this.root.querySelector('[data-slider-val="alerts-sfx"]');
+      if (lbl) lbl.textContent = `${val}%`;
+    });
+
+    this.root.querySelector<HTMLInputElement>('[data-slider="ui-sfx"]')?.addEventListener('input', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.audio.setUiSfxVolume(val / 100);
+      const lbl = this.root.querySelector('[data-slider-val="ui-sfx"]');
       if (lbl) lbl.textContent = `${val}%`;
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="open-build-inspector"]')?.addEventListener('click', () => {
       this.buildInspectorOpen = true;
-      this.renderHubScreen();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="close-build-inspector"]')?.addEventListener('click', () => {
       this.buildInspectorOpen = false;
-      this.renderHubScreen();
+      this.rerenderHubPreservingScroll();
     });
 
     this.root.querySelector<HTMLButtonElement>('[data-action="decode-build-code"]')?.addEventListener('click', () => {
@@ -2255,7 +2657,7 @@ export class NullwallApp {
         this.inspectedBuildResult = null;
         this.inspectedBuildError = 'Invalid or corrupted Build Code. Expected format: NW1-...';
       }
-      this.renderHubScreen();
+      this.rerenderHubPreservingScroll();
     });
 
     if (import.meta.env.DEV) {
@@ -2266,7 +2668,7 @@ export class NullwallApp {
           siliconFlux: this.save.siliconFlux + 500,
         });
         this.showToast('DEV QA Grant: +500 Neural Energy & +500 Silicon Flux');
-        this.renderHubScreen();
+        this.rerenderHubPreservingScroll();
       });
     }
   }
