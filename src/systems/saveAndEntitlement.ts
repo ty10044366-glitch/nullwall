@@ -1,9 +1,11 @@
 import { SeededPRNG } from '../core/prng.ts';
 import type { ContentRegistry } from './contentRegistry.ts';
+import { t } from './i18n.ts';
 import { DLC_CRYOGENIC_ID } from '../dlc/cryogenicProtocol.ts';
 import {
   CHIP_MOTHERBOARD_MAX_TB,
   type ChipSocketType,
+  type LanguageCode,
   type PlayerSaveData,
 } from '../types/contracts.ts';
 
@@ -133,19 +135,33 @@ export function serializeSignedSave(save: PlayerSaveData): string {
   return JSON.stringify(signed);
 }
 
-export function deserializeSignedSave(json: string): {
+export function deserializeSignedSave(
+  json: string,
+  lang: LanguageCode = 'zh-TW',
+): {
   ok: boolean;
   save: PlayerSaveData | null;
   reason?: string;
+  reasonCode?: 'err.invalid_save' | 'err.save_signature_mismatch' | 'err.malformed_json';
 } {
   try {
     const parsed = JSON.parse(json) as Partial<PlayerSaveData>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.version !== 'number') {
-      return { ok: false, save: null, reason: 'Invalid save structure.' };
+      return {
+        ok: false,
+        save: null,
+        reason: t('err.invalid_save', lang),
+        reasonCode: 'err.invalid_save',
+      };
     }
     const candidate = parsed as PlayerSaveData;
     if (!verifySaveSignature(candidate)) {
-      return { ok: false, save: null, reason: 'Save integrity signature mismatch.' };
+      return {
+        ok: false,
+        save: null,
+        reason: t('err.save_signature_mismatch', lang),
+        reasonCode: 'err.save_signature_mismatch',
+      };
     }
     const hydrated: PlayerSaveData = {
       ...candidate,
@@ -156,7 +172,12 @@ export function deserializeSignedSave(json: string): {
     };
     return { ok: true, save: hydrated };
   } catch {
-    return { ok: false, save: null, reason: 'Malformed JSON save data.' };
+    return {
+      ok: false,
+      save: null,
+      reason: t('err.malformed_json', lang),
+      reasonCode: 'err.malformed_json',
+    };
   }
 }
 
@@ -288,13 +309,25 @@ export function recordDailyScore(
   submission: DailyScoreSubmission,
   mode: 'daily_base' | 'daily_open',
   registry: ContentRegistry,
-): { ok: boolean; save: PlayerSaveData; reason?: string } {
+  lang: LanguageCode = 'zh-TW',
+): {
+  ok: boolean;
+  save: PlayerSaveData;
+  reason?: string;
+  reasonCode?:
+    | 'err.daily_base_no_dlc'
+    | 'err.daily_base_no_dlc_core'
+    | 'err.daily_base_no_dlc_skill'
+    | 'err.daily_base_no_dlc_combo'
+    | 'err.daily_base_no_dlc_chip';
+} {
   if (mode === 'daily_base') {
     if (submission.usedDlcIds.length > 0) {
       return {
         ok: false,
         save,
-        reason: 'DLC content is strictly forbidden on the Standard Base Pool leaderboard.',
+        reason: t('err.daily_base_no_dlc', lang),
+        reasonCode: 'err.daily_base_no_dlc',
       };
     }
     const core = registry.getCore(submission.coreId);
@@ -302,7 +335,8 @@ export function recordDailyScore(
       return {
         ok: false,
         save,
-        reason: `DLC core (${core.id}) cannot be submitted to the Base leaderboard.`,
+        reason: t('err.daily_base_no_dlc_core', lang),
+        reasonCode: 'err.daily_base_no_dlc_core',
       };
     }
     for (const skillId of submission.usedSkillIds) {
@@ -310,7 +344,8 @@ export function recordDailyScore(
         return {
           ok: false,
           save,
-          reason: `DLC skill (${skillId}) cannot be submitted to the Base leaderboard.`,
+          reason: t('err.daily_base_no_dlc_skill', lang),
+          reasonCode: 'err.daily_base_no_dlc_skill',
         };
       }
     }
@@ -319,7 +354,8 @@ export function recordDailyScore(
         return {
           ok: false,
           save,
-          reason: `DLC combo (${comboId}) cannot be submitted to the Base leaderboard.`,
+          reason: t('err.daily_base_no_dlc_combo', lang),
+          reasonCode: 'err.daily_base_no_dlc_combo',
         };
       }
     }
@@ -328,7 +364,8 @@ export function recordDailyScore(
         return {
           ok: false,
           save,
-          reason: `DLC chip (${chipId}) cannot be submitted to the Base leaderboard.`,
+          reason: t('err.daily_base_no_dlc_chip', lang),
+          reasonCode: 'err.daily_base_no_dlc_chip',
         };
       }
     }

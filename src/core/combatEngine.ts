@@ -22,6 +22,7 @@ import {
   type FloatingText,
   type GameSnapshot,
   type GuardianCoreDef,
+  type LanguageCode,
   type ParticleEvent,
   type ProjectileEntity,
   type RunConfig,
@@ -46,6 +47,7 @@ import {
   generateShopOfferings,
   toggleLockShopItem as toggleLockItemUtil,
   type TagSynergyBonuses,
+  type WaveShopContext,
 } from '../systems/waveShop.ts';
 import {
   applyStatus,
@@ -151,12 +153,15 @@ export class CombatEngine {
   private particles: ParticleEvent[] = [];
   private audioQueue: AudioEvent[] = [];
 
-  // Shop
+  // Shop & localization
+  private language: LanguageCode = 'zh-TW';
   private shopItems: ShopItem[] = [];
   private shopRerollCount = 0;
   private shopRerollCost = 5;
   private freeRerollsLeft = 0;
   private lastInterestEarned = 0;
+  private lastShopContext: WaveShopContext | null = null;
+  private lastShopPrng: SeededPRNG | null = null;
 
   // Juice & mutators
   private hitStopSec = 0;
@@ -261,7 +266,7 @@ export class CombatEngine {
       this.registry,
       this.config.equippedChipIds,
     );
-    this.tagSynergies = computeTagSynergies(this.tagCounts);
+    this.tagSynergies = this.invokeComputeTagSynergies(this.tagCounts);
 
     this.stats = {
       totalDamage: 0,
@@ -290,6 +295,42 @@ export class CombatEngine {
 
   public getRegistry(): ContentRegistry {
     return this.registry;
+  }
+
+  public getLanguage(): LanguageCode {
+    return this.language;
+  }
+
+  public setLanguage(lang: LanguageCode): void {
+    if (this.language === lang) return;
+    this.language = lang;
+    this.recomputeTags();
+    if (this.phase === 'shop' && this.lastShopContext && this.lastShopPrng) {
+      const refreshed = this.invokeGenerateShopOfferings(
+        this.lastShopContext,
+        this.lastShopPrng.clone(),
+      );
+      const prevStateByKey = new Map<string, { purchased: boolean; locked: boolean }>();
+      for (let i = 0; i < this.shopItems.length; i++) {
+        const existing = this.shopItems[i];
+        if (existing) {
+          prevStateByKey.set(`${existing.kind}:${existing.refId}`, {
+            purchased: existing.purchased,
+            locked: existing.locked,
+          });
+        }
+      }
+      for (let i = 0; i < refreshed.length; i++) {
+        const item = refreshed[i];
+        if (!item) continue;
+        const prev = prevStateByKey.get(`${item.kind}:${item.refId}`);
+        if (prev) {
+          item.purchased = prev.purchased;
+          item.locked = prev.locked;
+        }
+      }
+      this.shopItems = refreshed;
+    }
   }
 
   public getBuildCode(): string {
@@ -350,7 +391,7 @@ export class CombatEngine {
       lastInterestEarned: this.lastInterestEarned,
       hitStopSec: Math.max(0, this.hitStopSec),
       screenShake: Math.max(0, this.screenShake),
-      activeMutator: this.activeMutatorDef ? this.activeMutatorDef.name : null,
+      activeMutator: this.activeMutatorDef?.id ?? null,
       stats: this.stats,
       enemyDensityRatio: this.enemyDensityRatio,
       vfxLod: this.vfxLod,
@@ -414,7 +455,13 @@ export class CombatEngine {
           if (res.detonated) {
             this.stats.burnDamage += res.damage;
             this.recordDamage(this.primarySkill, res.damage);
-            this.spawnFloatingText(e.x, e.y - 16, `PURGE ${Math.round(res.damage)}`, '#FF4D2E', true);
+            this.spawnFloatingText(
+              e.x,
+              e.y - 16,
+              this.loc(`淨化 ${Math.round(res.damage)}`, `PURGE ${Math.round(res.damage)}`),
+              '#FF4D2E',
+              true,
+            );
             this.spawnRingParticle(e.x, e.y, '#FF4D2E', 75);
             if (res.killed) {
               this.handleEnemyKilled(e, 'thermal', true);
@@ -605,7 +652,13 @@ export class CombatEngine {
         this.shards = Math.max(0, this.shards - shardCost);
         const healAmt = this.firewallMaxHp * (def.params.healMaxHpPct ?? 0.18);
         this.firewallHp = Math.min(this.firewallMaxHp, this.firewallHp + healAmt);
-        this.spawnFloatingText(CORE_X, FIREWALL_Y + 20, `+${Math.round(healAmt)} HP`, '#39FF88', false);
+        this.spawnFloatingText(
+          CORE_X,
+          FIREWALL_Y + 20,
+          this.loc(`+${Math.round(healAmt)} 護盾`, `+${Math.round(healAmt)} HP`),
+          '#39FF88',
+          false,
+        );
         break;
       }
 
@@ -661,33 +714,33 @@ export class CombatEngine {
 
   public buyShopItem(uid: string): { ok: boolean; reason?: string } {
     if (this.phase !== 'shop') {
-      return { ok: false, reason: 'Shop is only open between waves.' };
+      return { ok: false, reason: this.loc('商店僅於波次間隙開放。', 'Shop is only open between waves.') };
     }
     const item = this.shopItems.find((s) => s.uid === uid);
     if (!item) {
-      return { ok: false, reason: 'Item not found.' };
+      return { ok: false, reason: this.loc('找不到該商品。', 'Item not found.') };
     }
     if (item.purchased) {
-      return { ok: false, reason: 'Item already purchased.' };
+      return { ok: false, reason: this.loc('此商品已購買。', 'Item already purchased.') };
     }
     if (this.shards < item.cost) {
-      return { ok: false, reason: 'Insufficient Data Shards.' };
+      return { ok: false, reason: this.loc('資料碎片不足。', 'Insufficient Data Shards.') };
     }
 
     // Validate slot caps before deducting
     if (item.kind === 'skill_new') {
       if (this.auxSkills.length >= this.coreDef.maxAuxSlots) {
-        return { ok: false, reason: 'Auxiliary skill slots full.' };
+        return { ok: false, reason: this.loc('副技能槽位已滿。', 'Auxiliary skill slots full.') };
       }
       if (!this.registry.getSkill(item.refId)) {
-        return { ok: false, reason: 'Unknown skill.' };
+        return { ok: false, reason: this.loc('未知的技能項目。', 'Unknown skill.') };
       }
     } else if (item.kind === 'hardpoint') {
       if (this.hardpoints.length >= this.coreDef.hardpointSlots) {
-        return { ok: false, reason: 'Hardpoint slots full.' };
+        return { ok: false, reason: this.loc('防線模組槽位已滿。', 'Hardpoint slots full.') };
       }
       if (!this.registry.getHardpoint(item.refId)) {
-        return { ok: false, reason: 'Unknown hardpoint.' };
+        return { ok: false, reason: this.loc('未知的防線模組。', 'Unknown hardpoint.') };
       }
     }
 
@@ -806,15 +859,27 @@ export class CombatEngine {
 
   public sellAuxSkill(skillId: string): { ok: boolean; refund: number; reason?: string } {
     if (this.phase !== 'shop') {
-      return { ok: false, refund: 0, reason: 'Skills can only be sold during the inter-wave shop.' };
+      return {
+        ok: false,
+        refund: 0,
+        reason: this.loc('僅可於波次商店期間售出技能。', 'Skills can only be sold during the inter-wave shop.'),
+      };
     }
     const idx = this.auxSkills.findIndex((s) => s.skillId === skillId);
     if (idx < 0) {
-      return { ok: false, refund: 0, reason: 'Auxiliary skill not equipped.' };
+      return {
+        ok: false,
+        refund: 0,
+        reason: this.loc('尚未裝備此副技能。', 'Auxiliary skill not equipped.'),
+      };
     }
     const removed = this.auxSkills[idx];
     if (!removed) {
-      return { ok: false, refund: 0, reason: 'Auxiliary skill not found.' };
+      return {
+        ok: false,
+        refund: 0,
+        reason: this.loc('找不到該副技能。', 'Auxiliary skill not found.'),
+      };
     }
 
     const def = this.registry.getSkill(skillId);
@@ -856,40 +921,32 @@ export class CombatEngine {
 
   public rerollShop(): { ok: boolean; reason?: string } {
     if (this.phase !== 'shop') {
-      return { ok: false, reason: 'Shop is only open between waves.' };
+      return { ok: false, reason: this.loc('商店僅於波次間隙開放。', 'Shop is only open between waves.') };
     }
 
     if (this.freeRerollsLeft > 0) {
       this.freeRerollsLeft -= 1;
     } else {
       if (this.shards < this.shopRerollCost) {
-        return { ok: false, reason: 'Insufficient Data Shards for reroll.' };
+        return {
+          ok: false,
+          reason: this.loc('資料碎片不足，無法刷新。', 'Insufficient Data Shards for reroll.'),
+        };
       }
       this.shards -= this.shopRerollCost;
       this.shopRerollCount += 1;
       this.shopRerollCost = this.computeCurrentRerollCost();
     }
 
-    this.shopItems = generateShopOfferings(
-      {
-        wave: this.wave,
-        coreId: this.coreDef.id,
-        primarySkill: this.primarySkill,
-        auxSkills: this.auxSkills,
-        activeCombos: this.activeCombos,
-        hardpoints: this.hardpoints,
-        previousOfferings: this.shopItems,
-        equippedChipIds: this.config.equippedChipIds,
-      },
-      this.registry,
-      this.prng,
-    );
+    this.shopItems = this.generateAndCacheShopOfferings();
 
     return { ok: true };
   }
 
   public startNextWave(): boolean {
     if (this.phase !== 'shop') return false;
+    this.lastShopContext = null;
+    this.lastShopPrng = null;
     this.wave += 1;
     if (this.wave > this.stats.highestWave) {
       this.stats.highestWave = this.wave;
@@ -3253,7 +3310,13 @@ export class CombatEngine {
         (this.hasChip('chip_lidar_boss_scanner') ? 1.4 : 1.0);
       if (this.prng.next() < breakChance) {
         target.bossShieldSegments = Math.max(0, target.bossShieldSegments - 1);
-        this.spawnFloatingText(target.x, target.y - 30, 'SHIELD BREAK', '#00F0FF', true);
+        this.spawnFloatingText(
+          target.x,
+          target.y - 30,
+          this.loc('破盾', 'SHIELD BREAK'),
+          '#00F0FF',
+          true,
+        );
       }
     }
 
@@ -3778,20 +3841,7 @@ export class CombatEngine {
     // Reset shop reroll escalation for new wave
     this.shopRerollCount = 0;
     this.shopRerollCost = this.computeCurrentRerollCost();
-    this.shopItems = generateShopOfferings(
-      {
-        wave: this.wave,
-        coreId: this.coreDef.id,
-        primarySkill: this.primarySkill,
-        auxSkills: this.auxSkills,
-        activeCombos: this.activeCombos,
-        hardpoints: this.hardpoints,
-        previousOfferings: this.shopItems,
-        equippedChipIds: this.config.equippedChipIds,
-      },
-      this.registry,
-      this.prng,
-    );
+    this.shopItems = this.generateAndCacheShopOfferings();
 
     this.phase = 'shop';
   }
@@ -4118,6 +4168,46 @@ export class CombatEngine {
     return best;
   }
 
+  private loc(zh: string, en: string): string {
+    return this.language === 'zh-TW' ? zh : en;
+  }
+
+  private generateAndCacheShopOfferings(): ShopItem[] {
+    const ctx: WaveShopContext = {
+      wave: this.wave,
+      coreId: this.coreDef.id,
+      primarySkill: { ...this.primarySkill, chains: { ...this.primarySkill.chains } },
+      auxSkills: this.auxSkills.map((s) => ({ ...s, chains: { ...s.chains } })),
+      activeCombos: [...this.activeCombos],
+      hardpoints: this.hardpoints.map((h) => ({ id: h.id })),
+      previousOfferings: this.shopItems.map((it) => ({ ...it })),
+      equippedChipIds: [...this.config.equippedChipIds],
+    };
+    this.lastShopContext = ctx;
+    this.lastShopPrng = this.prng.clone();
+    return this.invokeGenerateShopOfferings(ctx, this.prng);
+  }
+
+  private invokeGenerateShopOfferings(ctx: WaveShopContext, prng: SeededPRNG): ShopItem[] {
+    const fn = generateShopOfferings as (
+      state: WaveShopContext & { lang?: LanguageCode },
+      registry: ContentRegistry,
+      prng: SeededPRNG,
+      lang?: LanguageCode,
+    ) => ShopItem[];
+    return fn({ ...ctx, lang: this.language }, this.registry, prng, this.language);
+  }
+
+  private invokeComputeTagSynergies(
+    tagCounts: Partial<Record<SkillTag, number>>,
+  ): TagSynergyBonuses {
+    const fn = computeTagSynergies as (
+      counts: Partial<Record<SkillTag, number>>,
+      lang?: LanguageCode,
+    ) => TagSynergyBonuses;
+    return fn(tagCounts, this.language);
+  }
+
   private recomputeTags(): void {
     this.tagCounts = computeTagCounts(
       this.primarySkill,
@@ -4126,7 +4216,7 @@ export class CombatEngine {
       this.registry,
       this.config.equippedChipIds,
     );
-    this.tagSynergies = computeTagSynergies(this.tagCounts);
+    this.tagSynergies = this.invokeComputeTagSynergies(this.tagCounts);
   }
 
   private spawnField(params: Omit<FieldEntity, 'id' | 'tickTimer' | 'hitCounter' | 'alive'>): void {

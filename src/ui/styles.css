@@ -1,6 +1,7 @@
 /* ============================================================================
-   NULLWALL — Minimalist Neon Cyberpunk Cross-Platform UI Stylesheet
-   Supports 3 Pure-Visual Themes + Dual PC 16:9 & Mobile 9:19.5 Responsive Deck
+   NULLWALL v2.2 — Minimalist Neon Cyberpunk Cross-Platform UI Stylesheet
+   Spec v1.3 + ui-ux-pro-max: 12px/0.75rem Floor, Global rem Scaling,
+   45deg Chamfer Zero-Glow Frames, 0% Supporter Theme UI Bypass, >=48px Touch
    ============================================================================ */
 
 :root,
@@ -27,46 +28,30 @@
   --nw-font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
+/* Spec v1.3 §3.3: 0% Supporter Theme UI Bypass —
+   Supporter themes ONLY tint outer battlefield/frame decor; NEVER override UI text or semantic colors. */
 [data-theme='retro_crt'] {
   --nw-bg: #030905;
-  --nw-bg-elevated: #06140b;
-  --nw-bg-panel: rgba(5, 18, 9, 0.94);
-  --nw-bg-card: rgba(8, 26, 14, 0.9);
-  --nw-border: rgba(57, 255, 136, 0.28);
+  --nw-bg-elevated: #06120a;
+  --nw-border: rgba(57, 255, 136, 0.34);
   --nw-border-strong: rgba(57, 255, 136, 0.68);
-  --nw-text: #d4ffe0;
-  --nw-text-dim: #6cb884;
-  --nw-accent: #39ff88;
-  --nw-accent-2: #b4ff4d;
-  --nw-success: #39ff88;
-  --nw-warn: #ffd24d;
-  --nw-danger: #ff9933;
-  --nw-gold: #e2ff66;
-  --nw-glow: 0 0 18px rgba(57, 255, 136, 0.28);
 }
 
 [data-theme='outrun_sunset'] {
   --nw-bg: #0c0518;
-  --nw-bg-elevated: #170a2e;
-  --nw-bg-panel: rgba(20, 9, 39, 0.93);
-  --nw-bg-card: rgba(30, 14, 56, 0.9);
-  --nw-border: rgba(255, 42, 164, 0.3);
-  --nw-border-strong: rgba(255, 158, 44, 0.65);
-  --nw-text: #fff1e6;
-  --nw-text-dim: #b898c8;
-  --nw-accent: #ff2aa4;
-  --nw-accent-2: #ff9e2c;
-  --nw-success: #39ff88;
-  --nw-warn: #ff9e2c;
-  --nw-danger: #ff4d2e;
-  --nw-gold: #ffe047;
-  --nw-glow: 0 0 18px rgba(255, 42, 164, 0.3);
+  --nw-bg-elevated: #140826;
+  --nw-border: rgba(255, 42, 164, 0.34);
+  --nw-border-strong: rgba(255, 158, 44, 0.68);
 }
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+html {
+  font-size: calc(16px * var(--nw-font-scale));
 }
 
 html,
@@ -79,7 +64,7 @@ body,
   background: var(--nw-bg);
   color: var(--nw-text);
   font-family: var(--nw-font-sans);
-  font-size: calc(13px * var(--nw-font-scale));
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums slashed-zero;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -92,6 +77,11 @@ button {
   cursor: pointer;
 }
 
+:focus-visible {
+  outline: 2px solid var(--nw-accent);
+  outline-offset: 2px;
+}
+
 /* ---------- Root Shell & Persistent Topbar ---------- */
 
 .nw-root {
@@ -99,6 +89,8 @@ button {
   flex-direction: column;
   width: 100%;
   height: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--nw-bg);
@@ -108,8 +100,8 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 6px 14px;
+  gap: 8px;
+  padding: 6px 12px;
   min-height: 46px;
   background: var(--nw-bg-panel);
   border-bottom: 1px solid var(--nw-border);
@@ -118,40 +110,50 @@ button {
   flex-wrap: wrap;
 }
 
+/* Steam Deck & short landscape viewports (<= 840px height during battle): auto-collapse topbar */
+@media (max-height: 840px) and (min-width: 901px) {
+  .nw-root.nw-in-battle .nw-topbar {
+    display: none;
+  }
+}
+
 .nw-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .nw-logo-sm {
   font-family: var(--nw-font-mono);
   font-weight: 900;
-  font-size: 16px;
-  letter-spacing: 0.24em;
+  font-size: 1rem;
+  letter-spacing: 0.22em;
   color: var(--nw-accent);
-  text-shadow: var(--nw-glow);
 }
 
 .nw-currency-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 4px 10px;
   border-radius: 0;
   clip-path: var(--nw-chamfer-sm);
   background: rgba(11, 15, 25, 0.96);
   border: 1px solid var(--nw-border);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums slashed-zero;
+  white-space: nowrap;
 }
 
 .nw-topbar-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .nw-seg-group {
@@ -166,9 +168,10 @@ button {
 .nw-seg-btn {
   background: transparent;
   border: none;
-  padding: 5px 9px;
+  padding: 6px 10px;
+  min-height: 32px;
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--nw-text-dim);
   transition: background 0.15s, color 0.15s;
@@ -194,7 +197,7 @@ button {
   background: rgba(0, 240, 255, 0.09);
   color: var(--nw-text);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   transition: transform 0.08s, background 0.15s, border-color 0.15s;
@@ -232,9 +235,9 @@ button {
 }
 
 .nw-btn-danger {
-  background: rgba(255, 77, 46, 0.16);
+  background: rgba(255, 94, 91, 0.16);
   border-color: var(--nw-danger);
-  color: #ffb8ac;
+  color: #ffc2bf;
 }
 
 .nw-btn-ghost {
@@ -245,27 +248,28 @@ button {
 .nw-btn-sm {
   padding: 6px 10px;
   min-height: 32px;
-  font-size: max(12px, calc(12px * var(--nw-font-scale)));
+  font-size: 0.75rem;
 }
 
 .nw-tag {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 3px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
-  text-transform: uppercase;
   border: 1px solid #2a3548;
   background: #1e293b;
   color: #f8fafc;
+  white-space: nowrap;
 }
 
 .nw-badge-dlc {
-  background: rgba(125, 249, 255, 0.15);
-  border-color: #7df9ff;
-  color: #7df9ff;
+  background: rgba(136, 216, 255, 0.15);
+  border-color: #88d8ff;
+  color: #88d8ff;
 }
 
 .nw-badge-locked {
@@ -280,12 +284,14 @@ button {
   color: var(--nw-success);
 }
 
-/* ---------- Main Hub ---------- */
+/* ---------- Main Hub (Compact App Shell) ---------- */
 
 .nw-hub-wrap {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 20px 32px;
+  overflow-x: hidden;
+  padding: 12px 16px 32px;
+  scroll-padding-bottom: 84px;
 }
 
 .nw-hub-inner {
@@ -293,52 +299,25 @@ button {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+  min-width: 0;
 }
 
-.nw-hero {
+.nw-manifesto-bar {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  text-align: center;
-  padding: 18px 16px 16px;
-  border-radius: 0;
-  clip-path: var(--nw-chamfer-lg);
-  background: rgba(11, 15, 25, 0.96);
-  border: 1px solid var(--nw-border);
-}
-
-.nw-hero-logo {
-  font-family: var(--nw-font-mono);
-  font-size: clamp(28px, 4.5vw, 46px);
-  font-weight: 900;
-  letter-spacing: 0.32em;
-  padding-left: 0.32em;
-  color: var(--nw-accent);
-  margin: 0 0 8px;
-}
-
-.nw-hero-sub {
-  font-size: 13px;
-  color: var(--nw-text-dim);
-  margin: 0 0 12px;
-}
-
-.nw-four-zero-bar {
-  display: flex;
-  flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
   padding: 6px 14px;
   border-radius: 0;
   clip-path: var(--nw-chamfer-sm);
-  background: rgba(57, 255, 136, 0.09);
+  background: rgba(57, 255, 136, 0.08);
   border: 1px solid rgba(57, 255, 136, 0.45);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--nw-success);
+  text-align: center;
 }
 
 .nw-nav-tabs {
@@ -348,18 +327,18 @@ button {
 }
 
 .nw-nav-tab {
-  flex: 1;
-  min-width: 140px;
+  flex: 1 1 130px;
+  min-width: 0;
   min-height: 44px;
-  padding: 10px 14px;
+  padding: 10px 12px;
   border-radius: 0;
   clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border);
   background: var(--nw-bg-card);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--nw-text-dim);
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
@@ -375,15 +354,16 @@ button {
   border: 1px solid var(--nw-border);
   border-radius: 0;
   clip-path: var(--nw-chamfer-lg);
-  padding: 16px;
+  padding: 14px;
+  min-width: 0;
 }
 
 .nw-panel-title {
   margin: 0 0 12px;
   font-family: var(--nw-font-mono);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--nw-accent);
   display: flex;
   align-items: center;
@@ -394,13 +374,13 @@ button {
 
 .nw-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
 }
 
 .nw-grid-3 {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 12px;
 }
 
@@ -410,6 +390,7 @@ button {
   border-radius: 0;
   clip-path: var(--nw-chamfer-sm);
   padding: 12px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -438,34 +419,36 @@ button {
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
 }
 
 .nw-card-title {
   font-family: var(--nw-font-mono);
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 800;
   color: var(--nw-text);
+  overflow-wrap: anywhere;
 }
 
 .nw-card-sub {
-  font-size: 11px;
+  font-size: 0.75rem;
   color: var(--nw-text-dim);
 }
 
 .nw-rule-pos {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--nw-success);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .nw-rule-neg {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: #ff8c78;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .nw-desc {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--nw-text-dim);
   line-height: 1.45;
 }
@@ -492,66 +475,45 @@ button {
 
 .nw-stage-btn {
   padding: 8px;
-  border-radius: 6px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border);
   background: rgba(255, 255, 255, 0.03);
   text-align: left;
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .nw-stage-btn.active {
-  border-color: var(--nw-accent);
+  border: 2px solid var(--nw-accent);
   background: rgba(0, 240, 255, 0.14);
 }
 
 .nw-stage-btn.cleared {
-  border-color: rgba(57, 255, 136, 0.45);
-}
-
-.nw-socket-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.nw-socket-slot {
-  border: 1px dashed var(--nw-border-strong);
-  border-radius: 8px;
-  padding: 10px;
-  background: rgba(0, 0, 0, 0.3);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.nw-socket-slot.filled {
-  border-style: solid;
-  border-color: var(--nw-accent);
-  background: rgba(0, 240, 255, 0.08);
+  border-color: rgba(57, 255, 136, 0.55);
 }
 
 .nw-table {
   width: 100%;
   border-collapse: collapse;
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .nw-table th,
 .nw-table td {
-  padding: 8px 10px;
+  padding: 8px 8px;
   text-align: left;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .nw-table th {
   color: var(--nw-text-dim);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
 
 /* ---------- Battle Workspace (PC 16:9 & Mobile 9:19.5) ---------- */
@@ -569,7 +531,7 @@ button {
 /* PC 16:9 3-Column Command Deck */
 .nw-battle-pc {
   display: grid;
-  grid-template-columns: 275px minmax(320px, 1fr) 295px;
+  grid-template-columns: 270px minmax(320px, 1fr) 290px;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -584,6 +546,7 @@ button {
   border-right: 1px solid var(--nw-border);
   overflow-y: auto;
   min-height: 0;
+  scroll-padding-bottom: 48px;
 }
 
 .nw-side-col.right {
@@ -604,12 +567,12 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
-  background: rgba(7, 9, 15, 0.9);
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(7, 9, 15, 0.92);
   border-bottom: 1px solid var(--nw-border);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   flex-shrink: 0;
   flex-wrap: wrap;
 }
@@ -634,7 +597,7 @@ button {
 
 /* Mobile 9:19.5 One-Handed Portrait Frame */
 .nw-battle-mobile-frame {
-  width: min(100%, 410px);
+  width: min(100%, 420px);
   height: 100%;
   max-height: 100%;
   display: flex;
@@ -651,23 +614,23 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   background: var(--nw-bg-panel);
   border-bottom: 1px solid var(--nw-border);
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   flex-shrink: 0;
 }
 
 .nw-mobile-drawer {
   position: absolute;
-  top: 52px;
+  top: 56px;
   left: 0;
   right: 0;
   max-height: 55%;
   overflow-y: auto;
   background: rgba(7, 11, 22, 0.96);
-  border-bottom: 1px solid var(--nw-border-strong);
+  border-bottom: 2px solid var(--nw-border-strong);
   padding: 10px;
   z-index: 25;
   display: flex;
@@ -676,12 +639,12 @@ button {
 }
 
 .nw-mobile-thumb-deck {
-  padding: 8px 10px 10px;
+  padding: 6px 8px 8px;
   background: var(--nw-bg-panel);
   border-top: 1px solid var(--nw-border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -691,15 +654,25 @@ button {
   gap: 6px;
 }
 
+.nw-thumb-row.mirror {
+  grid-template-columns: 1fr 1fr 1fr 1.45fr;
+  direction: rtl;
+}
+
+.nw-thumb-row.mirror > * {
+  direction: ltr;
+}
+
 .nw-thumb-btn {
   min-height: 48px;
-  min-width: 44px;
+  min-width: 48px;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border-strong);
   background: rgba(0, 240, 255, 0.1);
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 800;
   display: flex;
   flex-direction: column;
@@ -712,19 +685,19 @@ button {
 .nw-thumb-btn.ready-od {
   background: linear-gradient(135deg, var(--nw-gold), var(--nw-accent));
   color: #050811;
-  border-color: #ffffff;
-  box-shadow: 0 0 18px rgba(255, 230, 0, 0.45);
+  border: 2px solid #ffffff;
 }
 
 .nw-mobile-icon-btn {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 48px;
+  min-height: 48px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border);
   background: rgba(255, 255, 255, 0.05);
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
@@ -733,7 +706,8 @@ button {
 .nw-widget {
   background: var(--nw-bg-card);
   border: 1px solid var(--nw-border);
-  border-radius: 8px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -742,13 +716,14 @@ button {
 
 .nw-widget-title {
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: var(--nw-accent);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
 }
 
 .nw-dps-row {
@@ -756,7 +731,7 @@ button {
   flex-direction: column;
   gap: 3px;
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
 
 .nw-dps-head {
@@ -766,15 +741,15 @@ button {
 }
 
 .nw-dps-bar {
-  height: 5px;
-  border-radius: 999px;
+  height: 6px;
+  border-radius: 0;
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 
 .nw-dps-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 0;
 }
 
 .nw-synergy-list {
@@ -786,7 +761,8 @@ button {
 .nw-od-btn {
   width: 100%;
   min-height: 54px;
-  border-radius: 8px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border-strong);
   background: rgba(0, 240, 255, 0.1);
   padding: 8px 10px;
@@ -796,39 +772,58 @@ button {
   justify-content: center;
   gap: 4px;
   font-family: var(--nw-font-mono);
+  font-size: 0.8125rem;
 }
 
 .nw-od-btn.ready {
-  background: linear-gradient(90deg, rgba(255, 230, 0, 0.25), rgba(0, 240, 255, 0.28));
-  border-color: var(--nw-gold);
-  box-shadow: 0 0 20px rgba(255, 230, 0, 0.3);
+  background: linear-gradient(90deg, rgba(255, 214, 10, 0.25), rgba(0, 240, 255, 0.28));
+  border: 2px solid var(--nw-gold);
 }
 
 .nw-hp-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
 .nw-hp-slot-btn {
-  min-height: 48px;
+  min-height: 52px;
   padding: 6px 4px;
-  border-radius: 6px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border);
   background: rgba(255, 255, 255, 0.04);
   font-family: var(--nw-font-mono);
-  font-size: 10px;
+  font-size: 0.75rem;
   font-weight: 700;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
+  position: relative;
 }
 
 .nw-hp-slot-btn.ready {
-  border-color: var(--nw-accent);
+  border: 2px solid var(--nw-accent);
   background: rgba(0, 240, 255, 0.12);
+}
+
+.nw-hotkey-hint {
+  font-size: 0.75rem;
+  color: var(--nw-text-dim);
+  font-weight: 700;
+}
+
+/* Hide PC keyboard shortcut hints on mobile/touch viewports */
+@media (pointer: coarse), (max-width: 900px) {
+  .nw-hotkey-hint {
+    display: none;
+  }
+}
+
+.nw-mobile-preview .nw-hotkey-hint {
+  display: none;
 }
 
 /* ---------- Overlays (Shop, Pause, Post-Run Summary, Enemy Intel) ---------- */
@@ -844,6 +839,7 @@ button {
   padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom));
   overflow-y: auto;
   overflow-x: hidden;
+  scroll-padding-bottom: 84px;
 }
 
 .nw-modal {
@@ -857,7 +853,7 @@ button {
   border: 1px solid var(--nw-border);
   border-radius: 0;
   clip-path: var(--nw-chamfer-lg);
-  padding: 16px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -870,8 +866,9 @@ button {
   width: 100%;
 }
 
+/* At >= 125% font scale, automatically reflow shop cards into a clean 2x2 grid */
 [data-font-scale-lg='true'] .nw-shop-grid {
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .nw-shop-card {
@@ -916,29 +913,45 @@ button {
 
 .nw-stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
   gap: 8px;
 }
 
 .nw-stat-box {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--nw-border);
-  border-radius: 8px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   padding: 10px;
   font-family: var(--nw-font-mono);
 }
 
 .nw-stat-label {
-  font-size: 10px;
+  font-size: 0.75rem;
   color: var(--nw-text-dim);
-  text-transform: uppercase;
 }
 
 .nw-stat-val {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 800;
   color: var(--nw-accent);
   margin-top: 3px;
+}
+
+.nw-fairness-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
+  border: 2px solid var(--nw-success);
+  background: rgba(57, 255, 136, 0.1);
+  color: var(--nw-success);
+  font-family: var(--nw-font-mono);
+  font-size: 0.75rem;
+  font-weight: 800;
+  align-self: flex-start;
 }
 
 .nw-build-code {
@@ -947,10 +960,11 @@ button {
   align-items: center;
   background: rgba(0, 0, 0, 0.45);
   border: 1px solid var(--nw-border);
-  border-radius: 6px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   padding: 8px 10px;
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
   word-break: break-all;
 }
 
@@ -967,7 +981,7 @@ button {
   border-radius: 0;
   clip-path: var(--nw-chamfer-sm);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   z-index: 120;
   pointer-events: none;
   max-width: calc(100vw - 24px);
@@ -978,7 +992,7 @@ button {
   display: none !important;
 }
 
-/* ---------- Mobile Touch Targets (>= 44px) & Zero Horizontal Overflow ---------- */
+/* ---------- Mobile Touch Targets (>= 48px) & Zero Horizontal Overflow ---------- */
 
 @media (pointer: coarse), (max-width: 900px) {
   .nw-root,
@@ -1009,8 +1023,12 @@ button {
     padding: 8px 10px;
   }
 
+  .nw-nav-tab {
+    min-height: 48px;
+  }
+
   .nw-hub-wrap {
-    padding: 12px 10px 28px;
+    padding: 10px 10px 28px;
   }
 
   .nw-grid-2,
@@ -1018,8 +1036,9 @@ button {
     grid-template-columns: 1fr;
   }
 
-  .nw-shop-grid {
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  .nw-shop-grid,
+  [data-font-scale-lg='true'] .nw-shop-grid {
+    grid-template-columns: 1fr;
     gap: 8px;
   }
 
@@ -1039,13 +1058,18 @@ button {
 }
 
 @media (max-width: 600px) {
-  .nw-shop-grid {
+  .nw-shop-grid,
+  [data-font-scale-lg='true'] .nw-shop-grid {
     grid-template-columns: 1fr;
     gap: 8px;
   }
 
   .nw-modal {
     padding: 12px;
+  }
+
+  .nw-pcb-rack {
+    grid-template-columns: repeat(6, 1fr);
   }
 }
 
@@ -1073,7 +1097,12 @@ button {
   padding: 8px 10px;
 }
 
-.nw-mobile-preview .nw-shop-grid {
+.nw-mobile-preview .nw-nav-tab {
+  min-height: 48px;
+}
+
+.nw-mobile-preview .nw-shop-grid,
+[data-font-scale-lg='true'] .nw-mobile-preview .nw-shop-grid {
   grid-template-columns: 1fr;
   gap: 8px;
 }
@@ -1092,7 +1121,7 @@ button {
   min-height: 48px;
 }
 
-/* ---------- Wave 1 Onboarding Banner, Volume Sliders & Shop Hints ---------- */
+/* ---------- Onboarding Banner, Volume Sliders & Shop Hints ---------- */
 
 .nw-onboard-banner {
   position: absolute;
@@ -1107,13 +1136,13 @@ button {
   justify-content: space-between;
   gap: 8px;
   padding: 7px 12px;
-  border-radius: 8px;
-  background: rgba(7, 13, 28, 0.92);
-  border: 1px solid var(--nw-accent);
-  box-shadow: var(--nw-glow);
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
+  background: rgba(7, 13, 28, 0.94);
+  border: 2px solid var(--nw-accent);
   font-family: var(--nw-font-mono);
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 0.75rem;
+  line-height: 1.4;
 }
 
 .nw-slider-row {
@@ -1122,7 +1151,7 @@ button {
   justify-content: space-between;
   gap: 10px;
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
 
 .nw-slider {
@@ -1136,12 +1165,13 @@ button {
   display: inline-flex;
   align-items: center;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   font-family: var(--nw-font-mono);
-  font-size: 10px;
+  font-size: 0.75rem;
   font-weight: 700;
-  background: rgba(255, 230, 0, 0.12);
-  border: 1px solid rgba(255, 230, 0, 0.45);
+  background: rgba(255, 214, 10, 0.12);
+  border: 1px solid rgba(255, 214, 10, 0.45);
   color: var(--nw-gold);
 }
 
@@ -1156,7 +1186,8 @@ button {
   flex-wrap: wrap;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--nw-border);
   align-items: center;
@@ -1167,22 +1198,24 @@ button {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   background: var(--nw-bg-card);
   border: 1px solid var(--nw-border);
   font-family: var(--nw-font-mono);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
 
 .nw-input {
   width: 100%;
   padding: 10px 12px;
-  border-radius: 4px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid var(--nw-border-strong);
   background: rgba(0, 0, 0, 0.55);
   color: var(--nw-text);
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* ---------- Spec v1.3: Semantic Rich-Text, 3-Dim Skill Taxonomy, 24x1TB PCB & Mobile Skill Strip ---------- */
@@ -1221,7 +1254,7 @@ button {
   border: 1px solid #94a3b8;
   color: #cbd5e1;
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .nw-skill-taxonomy {
@@ -1237,8 +1270,9 @@ button {
   align-items: center;
   gap: 3px;
   padding: 1px 6px;
+  border-radius: 0;
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
   background: rgba(11, 15, 25, 0.94);
   border: 1px solid #2a3548;
@@ -1259,11 +1293,12 @@ button {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
   gap: 6px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   padding: 10px;
   background: #07090f;
   border: 1px solid #2a3548;
-  border-radius: 4px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
 }
 
 .nw-pcb-bank {
@@ -1273,12 +1308,12 @@ button {
   padding: 4px;
   background: #0b0f19;
   border: 1px solid #1e293b;
-  border-radius: 3px;
+  border-radius: 0;
 }
 
 .nw-pcb-pin {
   height: 18px;
-  border-radius: 2px;
+  border-radius: 0;
   background: #141c2c;
   border: 1px solid #2a3548;
   transition: background 0.15s;
@@ -1316,11 +1351,12 @@ button {
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-radius: 3px;
+  border-radius: 0;
+  clip-path: var(--nw-chamfer-sm);
   border: 1px solid #2a3548;
   background: #111827;
   font-family: var(--nw-font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -1328,17 +1364,4 @@ button {
   border-color: #ff5e5b;
   color: #ff5e5b;
   background: rgba(255, 94, 91, 0.14);
-}
-
-.nw-thumb-row {
-  gap: 8px;
-}
-
-.nw-thumb-row.mirror {
-  grid-template-columns: 1fr 1fr 1fr 1.45fr;
-  direction: rtl;
-}
-
-.nw-thumb-row.mirror > * {
-  direction: ltr;
 }

@@ -2,7 +2,7 @@
 
 - **Total Analytical Monte-Carlo Runs**: 10,000 (~833–834 runs per core across 12 Guardian Cores)
 - **Benchmark Stage**: Stage 1 — 1-1 Ingress Gate (20 Waves, Armors: swarm_poly)
-- **Simulation Runtime**: 7.81s (10,000 analytical runs) + 3.33s (24 live spatial `CombatEngine` runs @ `dt=0.033s`)
+- **Simulation Runtime**: 8.01s (10,000 analytical runs) + 3.19s (24 live spatial `CombatEngine` runs @ `dt=0.033s`)
 - **NaN / Crash Count**: **0** (10,000-run sim) | **0** (live `CombatEngine` audit)
 - **Base Median Win Rate (8 Cores)**: **96.28%**
 - **DLC 1 Median Win Rate (4 Cores)**: **99.16%**
@@ -53,8 +53,8 @@
   "totalRuns": 10000,
   "stageId": 1,
   "stageName": "1-1 Ingress Gate",
-  "simElapsedSec": 7.81,
-  "liveAuditElapsedSec": 3.33,
+  "simElapsedSec": 8.01,
+  "liveAuditElapsedSec": 3.19,
   "totalNanOrCrash": 0,
   "liveAuditCrashes": 0,
   "baseMedianWinRatePct": 96.28,

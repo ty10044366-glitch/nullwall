@@ -3,8 +3,10 @@ import {
   FIRMWARE_MAX_STAT_BOOST,
   type AdaptiveChipDef,
   type FirmwareNodeDef,
+  type LanguageCode,
   type PlayerSaveData,
 } from '../types/contracts.ts';
+import { t } from './i18n.ts';
 
 export interface FirmwareBonusSummary {
   atkPct: number;
@@ -474,6 +476,7 @@ export function countEquippedChip(
 export interface EquipChipCheckResult {
   ok: boolean;
   reason?: string;
+  reasonCode?: 'err.unknown_chip' | 'err.compute_exceeded';
   usedTB: number;
   nextTB: number;
 }
@@ -489,20 +492,28 @@ export function canEquipChip(
   chipLookup: (id: string) => AdaptiveChipDef | undefined,
   maxComputeTB: number = CHIP_MOTHERBOARD_MAX_TB,
   _replaceSameSocket: boolean = false,
+  lang: LanguageCode = 'zh-TW',
 ): EquipChipCheckResult {
   const effectiveCap = Math.min(CHIP_MOTHERBOARD_MAX_TB, Math.max(0, maxComputeTB));
   const usedTB = computeUsedComputeTB(equippedChipIds, chipLookup);
   const candidate = chipLookup(candidateChipId);
 
   if (!candidate) {
-    return { ok: false, reason: '查無插件藍圖', usedTB, nextTB: usedTB };
+    return {
+      ok: false,
+      reason: t('err.unknown_chip', lang),
+      reasonCode: 'err.unknown_chip',
+      usedTB,
+      nextTB: usedTB,
+    };
   }
 
   const nextTB = usedTB + candidate.computeCostTB;
   if (nextTB > effectiveCap) {
     return {
       ok: false,
-      reason: `算力超限 (${nextTB}/${effectiveCap} TB)`,
+      reason: `${t('err.compute_exceeded', lang)} (${nextTB}/${effectiveCap} TB)`,
+      reasonCode: 'err.compute_exceeded',
       usedTB,
       nextTB,
     };
@@ -526,19 +537,36 @@ export function craftChipDeterministic(
   save: PlayerSaveData,
   chipId: string,
   chipLookup: (id: string) => AdaptiveChipDef | undefined,
-): { ok: boolean; save: PlayerSaveData; reason?: string } {
+  lang: LanguageCode = 'zh-TW',
+): {
+  ok: boolean;
+  save: PlayerSaveData;
+  reason?: string;
+  reasonCode?: 'err.unknown_chip' | 'err.chip_already_owned' | 'err.insufficient_flux';
+} {
   const chip = chipLookup(chipId);
   if (!chip) {
-    return { ok: false, save, reason: 'Unknown chip blueprint.' };
+    return {
+      ok: false,
+      save,
+      reason: t('err.unknown_chip', lang),
+      reasonCode: 'err.unknown_chip',
+    };
   }
   if (save.unlockedChipIds.includes(chipId)) {
-    return { ok: false, save, reason: 'Chip blueprint already owned.' };
+    return {
+      ok: false,
+      save,
+      reason: t('err.chip_already_owned', lang),
+      reasonCode: 'err.chip_already_owned',
+    };
   }
   if (save.siliconFlux < chip.craftCostFlux) {
     return {
       ok: false,
       save,
-      reason: `Insufficient Silicon Flux (${save.siliconFlux}/${chip.craftCostFlux}).`,
+      reason: `${t('err.insufficient_flux', lang)} (${save.siliconFlux}/${chip.craftCostFlux})`,
+      reasonCode: 'err.insufficient_flux',
     };
   }
 

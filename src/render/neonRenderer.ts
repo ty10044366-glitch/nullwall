@@ -19,10 +19,13 @@ import {
   type FieldEntity,
   type FloatingText,
   type GameSnapshot,
+  type LanguageCode,
   type ParticleEvent,
   type ProjectileEntity,
   type VisualThemeId,
 } from '../types/contracts.ts';
+import { t } from '../systems/i18n.ts';
+import { getLocalizedMutator } from '../systems/localizedData.ts';
 
 export interface RendererOptions {
   theme: VisualThemeId;
@@ -70,8 +73,8 @@ const THEME_PALETTES: Record<VisualThemeId, ThemePalette> = {
   cyber_neon: {
     bgTop: '#07090F',
     bgBottom: '#07090F',
-    gridMinor: 'rgba(0, 240, 255, 0.06)',
-    gridMajor: 'rgba(0, 240, 255, 0.14)',
+    gridMinor: 'rgba(0, 240, 255, 0.05)',
+    gridMajor: 'rgba(0, 240, 255, 0.11)',
     scanlineColor: 'rgba(0, 240, 255, 0.028)',
     scanlineStep: 4,
     vignetteColor: 'rgba(2, 4, 10, 0.45)',
@@ -98,8 +101,8 @@ const THEME_PALETTES: Record<VisualThemeId, ThemePalette> = {
   retro_crt: {
     bgTop: '#040B06',
     bgBottom: '#020704',
-    gridMinor: 'rgba(57, 255, 136, 0.075)',
-    gridMajor: 'rgba(57, 255, 136, 0.18)',
+    gridMinor: 'rgba(57, 255, 136, 0.06)',
+    gridMajor: 'rgba(57, 255, 136, 0.12)',
     scanlineColor: 'rgba(0, 0, 0, 0.08)',
     scanlineStep: 4,
     vignetteColor: 'rgba(0, 14, 4, 0.62)',
@@ -133,8 +136,8 @@ const THEME_PALETTES: Record<VisualThemeId, ThemePalette> = {
   outrun_sunset: {
     bgTop: '#160829',
     bgBottom: '#090414',
-    gridMinor: 'rgba(255, 42, 164, 0.085)',
-    gridMajor: 'rgba(255, 138, 43, 0.18)',
+    gridMinor: 'rgba(255, 42, 164, 0.06)',
+    gridMajor: 'rgba(255, 138, 43, 0.12)',
     scanlineColor: 'rgba(255, 0, 128, 0.04)',
     scanlineStep: 4,
     vignetteColor: 'rgba(10, 2, 22, 0.52)',
@@ -200,6 +203,7 @@ export class NeonRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private options: RendererOptions;
+  private language: LanguageCode = 'zh-TW';
 
   // Layout metrics in CSS pixels
   private cssWidth = 500;
@@ -226,6 +230,14 @@ export class NeonRenderer {
     this.ctx = context;
     this.options = { ...DEFAULT_OPTIONS, ...options };
     this.resize();
+  }
+
+  public setLanguage(lang: LanguageCode): void {
+    this.language = lang;
+  }
+
+  public getLanguage(): LanguageCode {
+    return this.language;
   }
 
   public setTheme(theme: VisualThemeId): void {
@@ -606,13 +618,16 @@ export class NeonRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Subtle zone watermark
-    ctx.font = `600 ${Math.max(8, Math.round(13 * this.scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    // Subtle localized zone watermark
+    const zoneFontPx = Math.max(10, Math.round(13 * this.scale));
+    ctx.font = `600 ${zoneFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = palette.dangerStroke;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
+    const dangerLabel = t('canvas.danger_zone', this.language);
+    const breachLabel = t('canvas.breach_alert', this.language);
     ctx.fillText(
-      dangerCount > 0 ? `// DANGER ZONE [BREACH ALERT: ${dangerCount}]` : '// DANGER PROXIMITY ZONE',
+      dangerCount > 0 ? `// ${dangerLabel} [${breachLabel}: ${dangerCount}]` : `// ${dangerLabel}`,
       this.toX(18),
       dangerTopY - 4 * this.scale
     );
@@ -622,7 +637,9 @@ export class NeonRenderer {
       ctx.textAlign = 'right';
       ctx.textBaseline = 'top';
       ctx.fillStyle = palette.coreSecondary;
-      ctx.fillText(`MUTATOR // ${snapshot.activeMutator}`, this.toX(982), this.toY(1386));
+      const mutLabel = t('canvas.mutator', this.language);
+      const mutName = getLocalizedMutator(snapshot.activeMutator, this.language).name;
+      ctx.fillText(`${mutLabel} // ${mutName}`, this.toX(982), this.toY(1386));
     }
     ctx.restore();
   }
@@ -803,9 +820,11 @@ export class NeonRenderer {
     const activeX = xLeft + (arenaW - activeW) * 0.5;
 
     ctx.save();
-    // Outer neon bloom
-    ctx.fillStyle = this.hexToRgba(activeGlow, 0.24);
-    ctx.fillRect(activeX, fwY - this.toR(14), activeW, this.toR(28));
+    // Outer neon bloom (respects bloomIntensity)
+    if (this.options.bloomIntensity > 0.02) {
+      ctx.fillStyle = this.hexToRgba(activeGlow, 0.24 * this.options.bloomIntensity);
+      ctx.fillRect(activeX, fwY - this.toR(14), activeW, this.toR(28));
+    }
 
     // Mid neon bar
     ctx.fillStyle = activeGlow;
@@ -842,10 +861,10 @@ export class NeonRenderer {
 
     ctx.save();
     // Overdrive aura behind core (<= 1.5 Hz oscillator, omega <= 9.0)
-    if (isOverdrive) {
+    if (isOverdrive && this.options.bloomIntensity > 0.02) {
       const odPulse = 1 + 0.12 * Math.sin(this.animTime * 7.5);
       const odGrad = ctx.createRadialGradient(coreX, coreY, coreR * 0.4, coreX, coreY, coreR * 2.2 * odPulse);
-      odGrad.addColorStop(0, this.hexToRgba(palette.overdriveAccent, 0.42));
+      odGrad.addColorStop(0, this.hexToRgba(palette.overdriveAccent, 0.42 * this.options.bloomIntensity));
       odGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = odGrad;
       ctx.beginPath();
@@ -948,18 +967,18 @@ export class NeonRenderer {
           ctx.fill();
         }
 
-        // Slot hotkey label (1, 2, 3)
-        ctx.font = `700 ${Math.max(9, Math.round(14 * this.scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        ctx.fillStyle = cdRatio > 0 ? 'rgba(255,255,255,0.55)' : '#FFFFFF';
+        // Minimal status glyph (hotkey shown only on button corner badge to avoid 3x duplication)
+        ctx.font = `700 ${Math.max(10, Math.round(13 * this.scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillStyle = cdRatio > 0 ? 'rgba(255,255,255,0.65)' : '#FFFFFF';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(i + 1), hx, hy + 1);
+        ctx.fillText(cdRatio > 0 ? `${Math.ceil(hp.cooldownLeft)}s` : '◈', hx, hy + 1);
       } else {
-        ctx.font = `600 ${Math.max(8, Math.round(11 * this.scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.font = `600 ${Math.max(10, Math.round(11 * this.scale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`H${i + 1}`, hx, hy);
+        ctx.fillText('·', hx, hy);
       }
       ctx.restore();
     }
@@ -1397,7 +1416,7 @@ export class NeonRenderer {
       badges.push({ label: `▲${st.burn.stacks}${st.burn.stacks >= 5 ? '!' : ''}`, color: palette.elements.thermal });
     }
     if (st.frozen && st.frozen.remainingSec > 0) {
-      badges.push({ label: '❄FRZ', color: palette.elements.cryo });
+      badges.push({ label: `❄${t('canvas.frozen', this.language)}`, color: palette.elements.cryo });
     } else if (st.chill && st.chill.remainingSec > 0) {
       badges.push({ label: `❄${st.chill.stacks}`, color: palette.elements.cryo });
     }
@@ -1408,26 +1427,28 @@ export class NeonRenderer {
       badges.push({ label: `✦${st.vulnerable.stacks}`, color: palette.elements.photonic });
     }
 
-    const fontPx = Math.max(8, Math.round(11 * this.scale));
+    const fontPx = Math.max(10, Math.round(13 * this.scale));
     let nextY = topY;
 
     if (badges.length > 0) {
       ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      const itemW = Math.max(24, fontPx * 3.1);
-      const totalW = badges.length * itemW;
-      let startX = cx - totalW * 0.5 + itemW * 0.5;
+      const widths = badges.map((b) => Math.max(28, Math.ceil(ctx.measureText(b.label).width) + 8));
+      const gap = 3;
+      const totalW = widths.reduce((acc, w) => acc + w, 0) + gap * Math.max(0, badges.length - 1);
+      let curX = cx - totalW * 0.5;
       for (let i = 0; i < badges.length; i++) {
         const b = badges[i];
+        const w = widths[i] ?? 28;
         if (!b) continue;
-        ctx.fillStyle = 'rgba(7, 9, 15, 0.85)';
-        ctx.fillRect(startX - itemW * 0.46, nextY, itemW * 0.92, fontPx + 3);
+        ctx.fillStyle = 'rgba(7, 9, 15, 0.88)';
+        ctx.fillRect(curX, nextY, w, fontPx + 4);
         ctx.fillStyle = b.color;
-        ctx.fillText(b.label, startX, nextY + 1);
-        startX += itemW;
+        ctx.fillText(b.label, curX + w * 0.5, nextY + 2);
+        curX += w + gap;
       }
-      nextY += fontPx + 5;
+      nextY += fontPx + 6;
     }
 
     // 3.5s Paralyze Immunity diminishing gray bar

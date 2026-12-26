@@ -10,6 +10,18 @@ export class SeededPRNG {
     }
   }
 
+  /** Returns the current internal uint32 PRNG state */
+  getState(): number {
+    return this.state;
+  }
+
+  /** Creates an independent clone at the exact same internal state */
+  clone(): SeededPRNG {
+    const copy = new SeededPRNG(1);
+    copy.state = this.state;
+    return copy;
+  }
+
   /** Returns a float in [0, 1) */
   next(): number {
     let t = (this.state += 0x6d2b79f5);

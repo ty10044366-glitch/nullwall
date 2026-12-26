@@ -1,13 +1,20 @@
 import { SeededPRNG } from '../core/prng.ts';
 import type { ContentRegistry } from './contentRegistry.ts';
+import { formatSkillBadge, t } from './i18n.ts';
 import {
-  formatSkillBadge,
-  type ComboCardDef,
-  type EquippedSkillState,
-  type GuardianCoreDef,
-  type ShopItem,
-  type SkillDef,
-  type SkillTag,
+  getLocalizedChain,
+  getLocalizedCombo,
+  getLocalizedHardpoint,
+  getLocalizedStatMod,
+} from './localizedData.ts';
+import type {
+  ComboCardDef,
+  EquippedSkillState,
+  GuardianCoreDef,
+  LanguageCode,
+  ShopItem,
+  SkillDef,
+  SkillTag,
 } from '../types/contracts.ts';
 
 export interface WaveShopContext {
@@ -234,10 +241,89 @@ function applyPriceModifiers(
   return Math.max(12, Math.round(baseCost * clampedMult));
 }
 
+export function localizeShopItem(
+  item: ShopItem,
+  state: Pick<WaveShopContext, 'primarySkill' | 'auxSkills'>,
+  registry: ContentRegistry,
+  lang: LanguageCode = 'zh-TW',
+): ShopItem {
+  if (item.kind === 'skill_new') {
+    const badge = formatSkillBadge(item.refId, lang);
+    return {
+      ...item,
+      title: badge,
+      subtitle: t('shop.sub.skill_new', lang),
+      description: t('shop.desc.equip_aux', lang),
+    };
+  }
+  if (item.kind === 'skill_upgrade') {
+    const isPrimary = item.refId === state.primarySkill.skillId;
+    const eq = isPrimary
+      ? state.primarySkill
+      : state.auxSkills.find((s) => s.skillId === item.refId);
+    const nextLv = (eq?.level ?? 1) + 1;
+    const badge = formatSkillBadge(item.refId, lang);
+    return {
+      ...item,
+      title: `${badge} Lv.${nextLv}`,
+      subtitle: isPrimary ? t('shop.sub.primary_up', lang) : t('shop.sub.aux_up', lang),
+      description: t('shop.desc.skill_up', lang),
+    };
+  }
+  if (item.kind === 'chain') {
+    const chain = registry.getChain(item.refId);
+    if (!chain) return item;
+    const badge = formatSkillBadge(chain.skillId, lang);
+    const loc = getLocalizedChain(chain.id, lang);
+    const subtitle = chain.isKeystone
+      ? t('shop.keystone', lang)
+      : chain.tier === 2
+        ? t('shop.sub.chain_t2', lang)
+        : t('shop.sub.chain_t1', lang);
+    return {
+      ...item,
+      title: `${badge} ${loc.name}`,
+      subtitle,
+      description: loc.description,
+    };
+  }
+  if (item.kind === 'combo') {
+    const combo = registry.getCombo(item.refId);
+    if (!combo) return item;
+    const loc = getLocalizedCombo(combo.id, lang);
+    return {
+      ...item,
+      title: `${formatSkillBadge(combo.skillA, lang)}+${formatSkillBadge(combo.skillB, lang)} ${loc.name}`,
+      subtitle: t('shop.sub.combo', lang),
+      description: loc.description,
+    };
+  }
+  if (item.kind === 'hardpoint') {
+    const loc = getLocalizedHardpoint(item.refId, lang);
+    return {
+      ...item,
+      title: loc.name,
+      subtitle: t('shop.sub.hardpoint', lang),
+      description: loc.description,
+    };
+  }
+  if (item.kind === 'stat_mod') {
+    const loc = getLocalizedStatMod(item.refId, lang);
+    return {
+      ...item,
+      title: loc.title,
+      subtitle: t('shop.sub.stat_mod', lang),
+      description: loc.description,
+    };
+  }
+  return item;
+}
+
 export function generateShopOfferings(
   state: WaveShopContext,
   registry: ContentRegistry,
   prng: SeededPRNG,
+  lang: LanguageCode = 'zh-TW',
 ): ShopItem[] {
   const core = registry.getCore(state.coreId);
   if (!core) return [];
@@ -247,14 +333,14 @@ export function generateShopOfferings(
   const hasSynergyAccel = equippedChipIds.includes('chip_bus_synergy_accel');
   const targetSlots = state.slotCount ?? (hasFifthSlotChip ? 5 : 4);
 
-  // Preserve free-locked, unpurchased items from previous wave/roll
+  // Preserve free-locked, unpurchased items from previous wave/roll (re-localized for active lang)
   const offerings: ShopItem[] = [];
   const usedKeys = new Set<string>();
 
   if (state.previousOfferings) {
     for (const prev of state.previousOfferings) {
       if (prev.locked && !prev.purchased && offerings.length < targetSlots) {
-        offerings.push({ ...prev });
+        offerings.push(localizeShopItem({ ...prev }, state, registry, lang));
         usedKeys.add(`${prev.kind}:${prev.refId}`);
       }
     }
@@ -276,7 +362,7 @@ export function generateShopOfferings(
     for (const skill of registry.getAllSkills()) {
       if (equippedIds.has(skill.id)) continue;
       if (isSkillForbiddenForCore(skill, core)) continue;
-      const badge = formatSkillBadge(skill.id, skill.name);
+      const badge = formatSkillBadge(skill.id, lang);
       const cost = applyPriceModifiers(
         Math.max(30, skill.shopCost),
         state.wave,
@@ -291,8 +377,8 @@ export function generateShopOfferings(
           kind: 'skill_new',
           refId: skill.id,
           title: badge,
-          subtitle: '新副武',
-          description: `${badge} 裝備至副技能槽`,
+          subtitle: t('shop.sub.skill_new', lang),
+          description: t('shop.desc.equip_aux', lang),
           cost,
           rarity: 'rare',
           tags: [...skill.tags],
@@ -307,7 +393,7 @@ export function generateShopOfferings(
     const skill = registry.getSkill(eq.skillId);
     if (!skill) continue;
     const isPrimary = eq.skillId === state.primarySkill.skillId;
-    const badge = formatSkillBadge(skill.id, skill.name);
+    const badge = formatSkillBadge(skill.id, lang);
     const upgradeBaseCost = Math.round(24 + eq.level * 6);
     const cost = applyPriceModifiers(
       upgradeBaseCost,
@@ -323,8 +409,8 @@ export function generateShopOfferings(
         kind: 'skill_upgrade',
         refId: skill.id,
         title: `${badge} Lv.${eq.level + 1}`,
-        subtitle: isPrimary ? '主武升階' : '副武升階',
-        description: `${badge} 傷 +22%`,
+        subtitle: isPrimary ? t('shop.sub.primary_up', lang) : t('shop.sub.aux_up', lang),
+        description: t('shop.desc.skill_up', lang),
         cost,
         rarity: eq.level >= 4 ? 'epic' : 'rare',
         tags: [...skill.tags],
@@ -338,7 +424,7 @@ export function generateShopOfferings(
     const skill = registry.getSkill(eq.skillId);
     if (!skill) continue;
     const isPrimary = eq.skillId === state.primarySkill.skillId;
-    const badge = formatSkillBadge(skill.id, skill.name);
+    const badge = formatSkillBadge(skill.id, lang);
 
     for (const chain of skill.chains) {
       const currentStacks = eq.chains[chain.id] ?? 0;
@@ -374,14 +460,21 @@ export function generateShopOfferings(
         weight *= 2.0;
       }
 
+      const locChain = getLocalizedChain(chain.id, lang);
+      const subtitle = chain.isKeystone
+        ? t('shop.keystone', lang)
+        : chain.tier === 2
+          ? t('shop.sub.chain_t2', lang)
+          : t('shop.sub.chain_t1', lang);
+
       candidates.push({
         weight,
         item: {
           kind: 'chain',
           refId: chain.id,
-          title: `${badge} ${chain.name}`,
-          subtitle: chain.isKeystone ? '核心質變' : `進化 T${chain.tier}`,
-          description: chain.description,
+          title: `${badge} ${locChain.name}`,
+          subtitle,
+          description: locChain.description,
           cost,
           rarity,
           tags: [...skill.tags],
@@ -415,14 +508,16 @@ export function generateShopOfferings(
     let weight = auxFull ? 36 : 24;
     if (hasSynergyAccel) weight *= 2.0;
 
+    const locCombo = getLocalizedCombo(combo.id, lang);
+
     candidates.push({
       weight,
       item: {
         kind: 'combo',
         refId: combo.id,
-        title: `${formatSkillBadge(combo.skillA)}+${formatSkillBadge(combo.skillB)} ${combo.name}`,
-        subtitle: '跨技連攜',
-        description: combo.description,
+        title: `${formatSkillBadge(combo.skillA, lang)}+${formatSkillBadge(combo.skillB, lang)} ${locCombo.name}`,
+        subtitle: t('shop.sub.combo', lang),
+        description: locCombo.description,
         cost,
         rarity: 'legendary',
         tags,
@@ -442,14 +537,15 @@ export function generateShopOfferings(
         hp.tags,
         equippedChipIds,
       );
+      const locHp = getLocalizedHardpoint(hp.id, lang);
       candidates.push({
         weight: auxFull ? 10 : 8,
         item: {
           kind: 'hardpoint',
           refId: hp.id,
-          title: hp.name,
-          subtitle: '防線模組',
-          description: hp.description,
+          title: locHp.name,
+          subtitle: t('shop.sub.hardpoint', lang),
+          description: locHp.description,
           cost,
           rarity: 'epic',
           tags: [...hp.tags],
@@ -468,14 +564,15 @@ export function generateShopOfferings(
       mod.tags,
       equippedChipIds,
     );
+    const locMod = getLocalizedStatMod(mod.refId, lang);
     candidates.push({
       weight: auxFull ? 9 : 7,
       item: {
         kind: 'stat_mod',
         refId: mod.refId,
-        title: mod.title,
-        subtitle: '系統強化',
-        description: mod.description,
+        title: locMod.title,
+        subtitle: t('shop.sub.stat_mod', lang),
+        description: locMod.description,
         cost,
         rarity: mod.rarity,
         tags: [...mod.tags],
@@ -599,6 +696,7 @@ function getTier(count: number): 0 | 2 | 3 | 4 {
 /** Reachable Tag Synergy Milestones (2 / 3 / 4 tiers) across all 6 elements */
 export function computeTagSynergies(
   tagCounts: Partial<Record<SkillTag, number>>,
+  lang: LanguageCode = 'zh-TW',
 ): TagSynergyBonuses {
   const thermalCount = tagCounts.thermal ?? 0;
   const voltaicCount = tagCounts.voltaic ?? 0;
@@ -614,84 +712,128 @@ export function computeTagSynergies(
   const gravitonTier = getTier(gravitonCount);
   const cryoTier = getTier(cryoCount);
 
+  const isEn = lang === 'en';
+
   const milestones: TagSynergyTierInfo[] = [
     {
       tag: 'thermal',
       count: thermalCount,
       tier: thermalTier,
-      summary:
-        thermalTier === 4
+      summary: isEn
+        ? thermalTier === 4
           ? 'Burn Cap +12, Heal 5 HP on Burning kill'
           : thermalTier === 3
             ? 'Burn Cap +6, Heal 2 HP on Burning kill'
             : thermalTier === 2
               ? 'Burn Cap +3'
-              : 'Need 2 [Thermal]',
+              : 'Need 2 [Thermal]'
+        : thermalTier === 4
+          ? '[燃燒] 上限 +12 · 擊殺 [燃燒] 敵回 5 護盾'
+          : thermalTier === 3
+            ? '[燃燒] 上限 +6 · 擊殺 [燃燒] 敵回 2 護盾'
+            : thermalTier === 2
+              ? '[燃燒] 上限 +3'
+              : '需 2 個 [熱能]',
     },
     {
       tag: 'voltaic',
       count: voltaicCount,
       tier: voltaicTier,
-      summary:
-        voltaicTier === 4
+      summary: isEn
+        ? voltaicTier === 4
           ? 'Chain Range +75%, Paralyze applies Vulnerable'
           : voltaicTier === 3
             ? 'Chain Range +40%, Paralyze applies Vulnerable'
             : voltaicTier === 2
               ? 'Chain Range +20%'
-              : 'Need 2 [Voltaic]',
+              : 'Need 2 [Voltaic]'
+        : voltaicTier === 4
+          ? '連鎖距離 +75% · [麻痺] 附加 [易傷]'
+          : voltaicTier === 3
+            ? '連鎖距離 +40% · [麻痺] 附加 [易傷]'
+            : voltaicTier === 2
+              ? '連鎖距離 +20%'
+              : '需 2 個 [電弧]',
     },
     {
       tag: 'photonic',
       count: photonicCount,
       tier: photonicTier,
-      summary:
-        photonicTier === 4
+      summary: isEn
+        ? photonicTier === 4
           ? 'Ignore 35% Res, +80% Crit Mult'
           : photonicTier === 3
             ? 'Ignore 20% Res, +45% Crit Mult'
             : photonicTier === 2
               ? 'Ignore 10% Res, +20% Crit Mult'
-              : 'Need 2 [Photonic]',
+              : 'Need 2 [Photonic]'
+        : photonicTier === 4
+          ? '無視 35% 抗性 · 暴傷 +80%'
+          : photonicTier === 3
+            ? '無視 20% 抗性 · 暴傷 +45%'
+            : photonicTier === 2
+              ? '無視 10% 抗性 · 暴傷 +20%'
+              : '需 2 個 [光子]',
     },
     {
       tag: 'kinetic',
       count: kineticCount,
       tier: kineticTier,
-      summary:
-        kineticTier === 4
+      summary: isEn
+        ? kineticTier === 4
           ? '+100% Proj Speed, +30% DMG vs >70% HP'
           : kineticTier === 3
             ? '+50% Proj Speed, +30% DMG vs >70% HP'
             : kineticTier === 2
               ? '+25% Proj Speed'
-              : 'Need 2 [Kinetic]',
+              : 'Need 2 [Kinetic]'
+        : kineticTier === 4
+          ? '彈速 +100% · 對 70% 血以上敵傷 +30%'
+          : kineticTier === 3
+            ? '彈速 +50% · 對 70% 血以上敵傷 +30%'
+            : kineticTier === 2
+              ? '彈速 +25%'
+              : '需 2 個 [動能]',
     },
     {
       tag: 'graviton',
       count: gravitonCount,
       tier: gravitonTier,
-      summary:
-        gravitonTier === 4
+      summary: isEn
+        ? gravitonTier === 4
           ? 'Field Duration +5.0s, -25% Wall DMG from Field foes'
           : gravitonTier === 3
             ? 'Field Duration +3.0s, -25% Wall DMG from Field foes'
             : gravitonTier === 2
               ? 'Field Duration +1.5s'
-              : 'Need 2 [Graviton]',
+              : 'Need 2 [Graviton]'
+        : gravitonTier === 4
+          ? '力場持續 +5.0s · 力場內敵傷防線 -25%'
+          : gravitonTier === 3
+            ? '力場持續 +3.0s · 力場內敵傷防線 -25%'
+            : gravitonTier === 2
+              ? '力場持續 +1.5s'
+              : '需 2 個 [引力]',
     },
     {
       tag: 'cryo',
       count: cryoCount,
       tier: cryoTier,
-      summary:
-        cryoTier === 4
+      summary: isEn
+        ? cryoTier === 4
           ? '+25% Chill Slow, +65% Shatter DMG'
           : cryoTier === 3
             ? '+15% Chill Slow, +35% Shatter DMG'
             : cryoTier === 2
               ? '+10% Chill Slow, +15% Shatter DMG'
-              : 'Need 2 [Cryo]',
+              : 'Need 2 [Cryo]'
+        : cryoTier === 4
+          ? '[寒意] 減速 +25% · 碎冰傷 +65%'
+          : cryoTier === 3
+            ? '[寒意] 減速 +15% · 碎冰傷 +35%'
+            : cryoTier === 2
+              ? '[寒意] 減速 +10% · 碎冰傷 +15%'
+              : '需 2 個 [極寒]',
     },
   ];
 
