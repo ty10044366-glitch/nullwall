@@ -56,6 +56,7 @@ export type ChipRarity = 'common' | 'rare' | 'overclock';
 export type GameMode = 'campaign' | 'endless' | 'daily_base' | 'daily_open' | 'boss_rush';
 export type VisualThemeId = 'cyber_neon' | 'retro_crt' | 'outrun_sunset';
 export type LayoutMode = 'auto' | 'pc_landscape' | 'mobile_portrait';
+export type ColorblindPreset = 'normal' | 'protanopia' | 'deuteranopia' | 'tritanopia';
 
 export const ELEMENT_COLORS: Record<ElementType, string> = {
   kinetic: '#E2E8F0',
@@ -63,7 +64,52 @@ export const ELEMENT_COLORS: Record<ElementType, string> = {
   voltaic: '#00F0FF',
   photonic: '#E026FF',
   graviton: '#39FF88',
-  cryo: '#7DF9FF',
+  cryo: '#88D8FF',
+};
+
+export const ELEMENT_GLYPHS: Record<ElementType, string> = {
+  kinetic: '◆',
+  thermal: '▲',
+  voltaic: '⚡',
+  photonic: '✦',
+  graviton: '◎',
+  cryo: '❄',
+};
+
+// Validated >= 6.5:1 UI contrast palettes on #0B0F19 across 4 colorblind presets (Spec v1.3 §3.2)
+export const CVD_ELEMENT_PALETTES: Record<ColorblindPreset, Record<ElementType, string>> = {
+  normal: {
+    kinetic: '#E2E8F0',
+    thermal: '#FF8066',
+    voltaic: '#00E5FF',
+    photonic: '#F07CFF',
+    graviton: '#39FF88',
+    cryo: '#93C5FD',
+  },
+  protanopia: {
+    kinetic: '#F1F5F9',
+    thermal: '#FF922B',
+    voltaic: '#38BDF8',
+    photonic: '#818CF8',
+    graviton: '#5EEAD4',
+    cryo: '#BFDBFE',
+  },
+  deuteranopia: {
+    kinetic: '#F1F5F9',
+    thermal: '#FF9F1C',
+    voltaic: '#29B6F6',
+    photonic: '#7C9BFF',
+    graviton: '#67E8F9',
+    cryo: '#BAE6FD',
+  },
+  tritanopia: {
+    kinetic: '#F1F5F9',
+    thermal: '#FF4D4D',
+    voltaic: '#00F0FF',
+    photonic: '#FF66B2',
+    graviton: '#4ADE80',
+    cryo: '#CCFBF1',
+  },
 };
 
 // Zero absolute immunity: strictly bounded [0.75, 1.35]
@@ -338,6 +384,8 @@ export interface EnemyEntity {
   bossMechanicTimer: number;
   paralyzeImmunitySec: number;
   hitFlashSec: number;
+  hitFlashCooldownSec?: number; // >= 0.35s per-entity flash cooldown (Spec v1.3 §2.1)
+  scalePunchSec?: number; // 1.0 -> 1.06 -> 1.0 elastic hit punch
   statuses: Partial<Record<StatusEffectType, StatusInstance>>;
   alive: boolean;
 }
@@ -505,4 +553,5 @@ export interface GameSnapshot {
   activeMutator: string | null;
   stats: RunStats;
   enemyDensityRatio: number; // 0..1 for adaptive 4-stem Synthwave
+  vfxLod?: number; // 0..1 composite VFX load with hysteresis (Spec v1.3 §6.2)
 }

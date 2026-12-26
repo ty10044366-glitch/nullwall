@@ -6,11 +6,13 @@
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  CVD_ELEMENT_PALETTES,
   DANGER_ZONE_Y,
   ELEMENT_COLORS,
   FIREWALL_Y,
   SPAWN_ZONE_Y,
   type BeamVisual,
+  type ColorblindPreset,
   type ElementType,
   type EnemyArmorType,
   type EnemyEntity,
@@ -24,6 +26,10 @@ import {
 
 export interface RendererOptions {
   theme: VisualThemeId;
+  colorblindPreset: ColorblindPreset;
+  allyVfxOpacity: number;
+  bloomIntensity: number;
+  scanlinesEnabled: boolean;
   screenShakeEnabled: boolean;
   hitStopFlashEnabled: boolean;
   reducedMotion: boolean;
@@ -94,8 +100,8 @@ const THEME_PALETTES: Record<VisualThemeId, ThemePalette> = {
     bgBottom: '#020704',
     gridMinor: 'rgba(57, 255, 136, 0.075)',
     gridMajor: 'rgba(57, 255, 136, 0.18)',
-    scanlineColor: 'rgba(0, 0, 0, 0.28)',
-    scanlineStep: 3,
+    scanlineColor: 'rgba(0, 0, 0, 0.08)',
+    scanlineStep: 4,
     vignetteColor: 'rgba(0, 14, 4, 0.62)',
     firewallPrimary: '#39FF88',
     firewallDanger: '#FFC400',
@@ -179,8 +185,12 @@ interface AggregatedFloatingText {
 
 const DEFAULT_OPTIONS: RendererOptions = {
   theme: 'cyber_neon',
+  colorblindPreset: 'normal',
+  allyVfxOpacity: 1.0,
+  bloomIntensity: 1.0,
+  scanlinesEnabled: true,
   screenShakeEnabled: true,
-  hitStopFlashEnabled: true,
+  hitStopFlashEnabled: false,
   reducedMotion: false,
   maxParticles: 450,
   damageAggregateThreshold: 60,
@@ -224,6 +234,22 @@ export class NeonRenderer {
 
   public getTheme(): VisualThemeId {
     return this.options.theme;
+  }
+
+  public setColorblindPreset(preset: ColorblindPreset): void {
+    this.options.colorblindPreset = preset;
+  }
+
+  public setAllyVfxOpacity(val: number): void {
+    this.options.allyVfxOpacity = Math.max(0.25, Math.min(1, val));
+  }
+
+  public setBloomIntensity(val: number): void {
+    this.options.bloomIntensity = Math.max(0, Math.min(1, val));
+  }
+
+  public setScanlinesEnabled(enabled: boolean): void {
+    this.options.scanlinesEnabled = enabled;
   }
 
   public setScreenShakeEnabled(enabled: boolean): void {
@@ -311,7 +337,11 @@ export class NeonRenderer {
     }
 
     const ctx = this.ctx;
-    const palette = THEME_PALETTES[this.options.theme];
+    const basePalette = THEME_PALETTES[this.options.theme];
+    const palette: ThemePalette =
+      this.options.colorblindPreset !== 'normal'
+        ? { ...basePalette, elements: CVD_ELEMENT_PALETTES[this.options.colorblindPreset] }
+        : basePalette;
 
     // Index alive enemies for quick lookup (priority target, turret aim)
     this.enemyById.clear();
@@ -352,19 +382,28 @@ export class NeonRenderer {
     ctx.rect(this.offsetX, this.offsetY, arenaW, arenaH);
     ctx.clip();
 
-    // 1. Background, cyber grid, outrun sun, zones
+    // 1. Layer 0: Background, cyber grid, outrun sun, zones
     this.drawBackgroundAndGrid(ctx, palette, snapshot, dangerCount);
 
-    // 2. Ground / Tactical fields (vortex, stasis, scorch, saw, frost_zone)
+    // 2. Layer 1: Ground / Tactical fields (respects allyVfxOpacity; combo anchors >= 0.55 wireframe)
     this.drawFields(ctx, palette, snapshot.fields);
 
     // 3. Firewall bastion, barrier glow bar, core turret, 3 hardpoint nodes
     this.drawBastionAndFirewall(ctx, palette, snapshot);
 
-    // 4. Enemies (geometric polygons, status markers, HP arcs, Boss shields & phase glow)
+    // 4. Layer 1: Ally Projectiles (respects allyVfxOpacity; arc_orb >= 0.55 wireframe)
+    this.drawProjectiles(ctx, palette, snapshot.projectiles);
+
+    // 5. Layer 1: Ally Beams (respects allyVfxOpacity)
+    this.drawBeams(ctx, snapshot.beams);
+
+    // 6. Layer 1: Smart VFX Budgeter Particles (respects allyVfxOpacity)
+    this.drawParticlesBudgeted(ctx, snapshot.particles);
+
+    // 7. Layer 2 (Threat Layer ABOVE ally VFX at 100% opacity): Enemies, Boss Shields/Tethers & 2-Tier Status LOD
     this.drawEnemies(ctx, palette, snapshot.enemies);
 
-    // 5. Priority Ping neon reticle
+    // 8. Layer 3: Priority Ping neon reticle (100% opacity above all)
     if (snapshot.priorityTargetId !== null) {
       const target = this.enemyById.get(snapshot.priorityTargetId);
       if (target && target.alive) {
@@ -372,22 +411,13 @@ export class NeonRenderer {
       }
     }
 
-    // 6. Projectiles
-    this.drawProjectiles(ctx, palette, snapshot.projectiles);
-
-    // 7. Beams
-    this.drawBeams(ctx, snapshot.beams);
-
-    // 8. Smart VFX Budgeter: Particles (capped at maxParticles, default 450)
-    this.drawParticlesBudgeted(ctx, snapshot.particles);
-
     // 9. Smart VFX Budgeter: Floating Damage Numbers (aggregated when > 60)
     this.drawFloatingTextsBudgeted(ctx, snapshot.floatingTexts);
 
-    // 10. Overdrive frame pulse & Hit-Stop flash
+    // 10. Overdrive frame pulse (zero full-screen white flash)
     this.drawScreenOverlays(ctx, palette, snapshot);
 
-    // 11. Subtle scanlines & arena border frame
+    // 11. 0 Hz static scanlines & arena border frame
     this.drawScanlinesAndFrame(ctx, palette, snapshot);
 
     ctx.restore();
@@ -453,11 +483,11 @@ export class NeonRenderer {
       ctx.beginPath();
       ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
       ctx.fill();
-      // Horizontal sunset slices
+      // Horizontal sunset slices (<= 4 dark bands per ITU-R BT.1702)
       ctx.fillStyle = palette.bgTop;
-      for (let i = 0; i < 6; i++) {
-        const sy = sunY + sunR * (0.12 + i * 0.14);
-        const sh = this.toR(4 + i * 2.5);
+      for (let i = 0; i < 4; i++) {
+        const sy = sunY + sunR * (0.16 + i * 0.2);
+        const sh = this.toR(5 + i * 3);
         ctx.fillRect(sunX - sunR, sy, sunR * 2, sh);
       }
       ctx.restore();
@@ -580,8 +610,11 @@ export class NeonRenderer {
       const color = palette.elements[f.element] ?? ELEMENT_COLORS[f.element];
       const fade = Math.min(1, f.remainingSec / 0.5);
 
+      const allyOp = this.options.allyVfxOpacity;
+      const anchorWireframeOp = Math.max(0.55, allyOp);
+
       ctx.save();
-      ctx.globalAlpha = 0.85 * fade;
+      ctx.globalAlpha = 0.85 * fade * allyOp;
 
       if (f.kind === 'vortex') {
         // Dark singularity core + spinning spiral arcs
@@ -594,8 +627,9 @@ export class NeonRenderer {
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fill();
 
+        ctx.globalAlpha = anchorWireframeOp * fade;
         ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1.2, 2.2 * this.scale);
+        ctx.lineWidth = Math.max(1.5, 2.2 * this.scale);
         const rot = this.animTime * 3.2 + f.id;
         for (let arm = 0; arm < 3; arm++) {
           const a0 = rot + (arm * Math.PI * 2) / 3;
@@ -607,15 +641,18 @@ export class NeonRenderer {
           ctx.stroke();
         }
       } else if (f.kind === 'stasis') {
-        // Hexagonal distortion field
+        // Hexagonal distortion field (anchor wireframe >= 0.55)
         ctx.fillStyle = this.hexToRgba(color, 0.13);
-        ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1.2, 2 * this.scale);
         this.tracePolygon(ctx, cx, cy, r, 6, this.animTime * 0.45);
         ctx.fill();
+
+        ctx.globalAlpha = anchorWireframeOp * fade;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1.5, 2 * this.scale);
+        this.tracePolygon(ctx, cx, cy, r, 6, this.animTime * 0.45);
         ctx.stroke();
 
-        ctx.globalAlpha = 0.4 * fade;
+        ctx.globalAlpha = 0.4 * fade * allyOp;
         this.tracePolygon(ctx, cx, cy, r * 0.62, 6, -this.animTime * 0.65);
         ctx.stroke();
       } else if (f.kind === 'scorch') {
@@ -768,9 +805,9 @@ export class NeonRenderer {
     }
 
     ctx.save();
-    // Overdrive aura behind core
+    // Overdrive aura behind core (<= 1.5 Hz oscillator, omega <= 9.0)
     if (isOverdrive) {
-      const odPulse = 1 + 0.14 * Math.sin(this.animTime * 14);
+      const odPulse = 1 + 0.12 * Math.sin(this.animTime * 7.5);
       const odGrad = ctx.createRadialGradient(coreX, coreY, coreR * 0.4, coreX, coreY, coreR * 2.2 * odPulse);
       odGrad.addColorStop(0, this.hexToRgba(palette.overdriveAccent, 0.42));
       odGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -907,7 +944,11 @@ export class NeonRenderer {
 
       const cx = this.toX(e.x);
       const cy = this.toY(e.y);
-      const r = this.toR(e.radius);
+      const punchScale =
+        e.scalePunchSec && e.scalePunchSec > 0
+          ? 1 + 0.06 * Math.sin(Math.min(1, e.scalePunchSec / 0.14) * Math.PI)
+          : 1;
+      const r = this.toR(e.radius * punchScale);
       const sides = Math.max(3, Math.min(8, Math.round(e.sides)));
       const baseColor = palette.armors[e.armorType] ?? '#FF5E7E';
       const isFlashing = e.hitFlashSec > 0;
@@ -921,7 +962,7 @@ export class NeonRenderer {
           e.bossPhase >= 3 ? '#FFFFFF' : e.bossPhase === 2 ? '#FF7B00' : baseColor;
         const auraR = r * (1.75 + 0.12 * Math.sin(this.animTime * 5));
         const auraGrad = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, auraR);
-        auraGrad.addColorStop(0, this.hexToRgba(phaseColor, 0.34));
+        auraGrad.addColorStop(0, this.hexToRgba(phaseColor, 0.34 * this.options.bloomIntensity));
         auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = auraGrad;
         ctx.beginPath();
@@ -935,17 +976,30 @@ export class NeonRenderer {
         ctx.stroke();
       }
 
-      // Main polygon body
-      ctx.fillStyle = isFlashing ? '#FFFFFF' : this.hexToRgba(baseColor, e.isBoss ? 0.28 : 0.18);
-      ctx.strokeStyle = isFlashing ? '#FFFFFF' : baseColor;
-      ctx.lineWidth = Math.max(1.5, (e.isBoss ? 3.5 : e.isElite ? 2.6 : 2.0) * this.scale);
+      // 1.5px dark isolation outline (Layer 2 Threat Z-Order separation over ally VFX)
       this.tracePolygon(ctx, cx, cy, r, sides, rot);
-      ctx.fill();
+      ctx.strokeStyle = 'rgba(4, 6, 12, 0.88)';
+      ctx.lineWidth = Math.max(3, (e.isBoss ? 6.5 : e.isElite ? 5.6 : 5.0) * this.scale);
       ctx.stroke();
+
+      // Main polygon body — never solid #FFFFFF fill; hit feedback is stroke-only soft bright rim (+20%)
+      ctx.fillStyle = this.hexToRgba(baseColor, e.isBoss ? 0.28 : 0.18);
+      ctx.fill();
+
+      const baseLineW = Math.max(1.5, (e.isBoss ? 3.5 : e.isElite ? 2.6 : 2.0) * this.scale);
+      ctx.strokeStyle = baseColor;
+      ctx.lineWidth = isFlashing ? baseLineW * 1.2 : baseLineW;
+      ctx.stroke();
+
+      if (isFlashing) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = baseLineW * 0.8;
+        ctx.stroke();
+      }
 
       // Inner geometric core for bosses & elites
       if (e.isBoss || e.isElite) {
-        ctx.strokeStyle = isFlashing ? '#FFFFFF' : this.hexToRgba('#FFFFFF', 0.65);
+        ctx.strokeStyle = this.hexToRgba('#FFFFFF', isFlashing ? 0.85 : 0.65);
         ctx.lineWidth = Math.max(1, 1.5 * this.scale);
         this.tracePolygon(ctx, cx, cy, r * 0.48, sides, -rot * 1.4);
         ctx.stroke();
@@ -956,7 +1010,7 @@ export class NeonRenderer {
         this.drawBossBespokeArt(ctx, palette, e, cx, cy, r, baseColor, isFlashing);
       }
 
-      // Status overlays
+      // 2-Tier Status LOD overlays
       this.drawEnemyStatuses(ctx, palette, e, cx, cy, r);
 
       // Boss Rotating Shield Segments (HEX-AEGIS COLOSSUS / hex_shields)
@@ -978,32 +1032,39 @@ export class NeonRenderer {
         ctx.lineCap = 'butt';
       }
 
-      // HP Arc (for damaged normal/elite enemies) or Boss HP Bar
+      // HP Arc (for damaged normal/elite enemies) or Boss HP Bar + Elite/Boss Status Strip
       const hpRatio = e.maxHp > 0 ? Math.max(0, Math.min(1, e.hp / e.maxHp)) : 0;
       if (e.isBoss) {
         const barW = Math.max(r * 2.2, this.toR(140));
         const barH = Math.max(4, this.toR(8));
         const bx = cx - barW * 0.5;
         const by = cy - r * 1.6 - barH;
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
         ctx.fillRect(bx, by, barW, barH);
         ctx.fillStyle = baseColor;
         ctx.fillRect(bx, by, barW * hpRatio, barH);
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.lineWidth = 1;
         ctx.strokeRect(bx, by, barW, barH);
-      } else if (hpRatio < 0.995) {
-        const arcR = r + this.toR(5);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-        ctx.lineWidth = Math.max(1.5, 2.4 * this.scale);
-        ctx.beginPath();
-        ctx.arc(cx, cy, arcR, 0, Math.PI * 2);
-        ctx.stroke();
 
-        ctx.strokeStyle = hpRatio > 0.35 ? baseColor : '#FF4D2E';
-        ctx.beginPath();
-        ctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
-        ctx.stroke();
+        this.drawEliteBossStatusStrip(ctx, palette, e, cx, by + barH + Math.max(3, 5 * this.scale), barW);
+      } else {
+        if (hpRatio < 0.995) {
+          const arcR = r + this.toR(5);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+          ctx.lineWidth = Math.max(1.5, 2.4 * this.scale);
+          ctx.beginPath();
+          ctx.arc(cx, cy, arcR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = hpRatio > 0.35 ? baseColor : '#FF4D2E';
+          ctx.beginPath();
+          ctx.arc(cx, cy, arcR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+          ctx.stroke();
+        }
+        if (e.isElite) {
+          this.drawEliteBossStatusStrip(ctx, palette, e, cx, cy + r + Math.max(8, 12 * this.scale), Math.max(r * 2.1, this.toR(68)));
+        }
       }
 
       ctx.restore();
@@ -1169,6 +1230,62 @@ export class NeonRenderer {
   ): void {
     const st = e.statuses;
 
+    // Tier 1 LOD (Swarm Mobs): single highest-priority status tint/rim only
+    if (!e.isElite && !e.isBoss) {
+      if (st.frozen && st.frozen.remainingSec > 0) {
+        ctx.fillStyle = this.hexToRgba(palette.elements.cryo, 0.32);
+        ctx.strokeStyle = palette.elements.cryo;
+        ctx.lineWidth = Math.max(1.2, 2 * this.scale);
+        this.tracePolygon(ctx, cx, cy, r * 1.14, 4, 0);
+        ctx.fill();
+        ctx.stroke();
+      } else if (st.paralyze && st.paralyze.remainingSec > 0) {
+        ctx.strokeStyle = palette.elements.voltaic;
+        ctx.lineWidth = Math.max(1.2, 2 * this.scale);
+        ctx.beginPath();
+        const j = r * 0.55;
+        ctx.moveTo(cx - j, cy - j * 0.5);
+        ctx.lineTo(cx, cy - j * 0.1);
+        ctx.lineTo(cx - j * 0.2, cy + j * 0.2);
+        ctx.lineTo(cx + j, cy + j * 0.6);
+        ctx.stroke();
+      } else if (st.burn && st.burn.remainingSec > 0 && st.burn.stacks >= 5) {
+        ctx.strokeStyle = palette.elements.thermal;
+        ctx.lineWidth = Math.max(1.4, 2.2 * this.scale);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.08, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (st.shatter && st.shatter.remainingSec > 0 && st.shatter.stacks >= 6) {
+        ctx.strokeStyle = palette.elements.kinetic;
+        ctx.lineWidth = Math.max(1.4, 2.2 * this.scale);
+        ctx.setLineDash([4 * this.scale, 3 * this.scale]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.08, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (st.burn && st.burn.remainingSec > 0) {
+        ctx.strokeStyle = this.hexToRgba(palette.elements.thermal, 0.78);
+        ctx.lineWidth = Math.max(1, 1.5 * this.scale);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.05, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (st.chill && st.chill.remainingSec > 0) {
+        ctx.strokeStyle = this.hexToRgba(palette.elements.cryo, 0.78);
+        ctx.lineWidth = Math.max(1, 1.5 * this.scale);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.05, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (st.vulnerable && st.vulnerable.remainingSec > 0) {
+        ctx.strokeStyle = this.hexToRgba(palette.elements.photonic, 0.78);
+        ctx.lineWidth = Math.max(1, 1.5 * this.scale);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.05, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      return;
+    }
+
+    // Tier 2 LOD (Elites & Bosses): full tactical overlays
     if (st.frozen && st.frozen.remainingSec > 0) {
       ctx.fillStyle = this.hexToRgba(palette.elements.cryo, 0.35);
       ctx.strokeStyle = palette.elements.cryo;
@@ -1221,12 +1338,72 @@ export class NeonRenderer {
     }
 
     if (st.glitch_mark && st.glitch_mark.remainingSec > 0) {
-      ctx.strokeStyle = '#00F0FF';
+      ctx.strokeStyle = palette.elements.voltaic;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(cx - r * 1.1, cy - r * 0.25);
       ctx.lineTo(cx + r * 1.1, cy - r * 0.25);
       ctx.stroke();
+    }
+  }
+
+  private drawEliteBossStatusStrip(
+    ctx: CanvasRenderingContext2D,
+    palette: ThemePalette,
+    e: EnemyEntity,
+    cx: number,
+    topY: number,
+    maxW: number
+  ): void {
+    const st = e.statuses;
+    const badges: Array<{ label: string; color: string }> = [];
+    if (st.burn && st.burn.remainingSec > 0) {
+      badges.push({ label: `▲${st.burn.stacks}${st.burn.stacks >= 5 ? '!' : ''}`, color: palette.elements.thermal });
+    }
+    if (st.frozen && st.frozen.remainingSec > 0) {
+      badges.push({ label: '❄FRZ', color: palette.elements.cryo });
+    } else if (st.chill && st.chill.remainingSec > 0) {
+      badges.push({ label: `❄${st.chill.stacks}`, color: palette.elements.cryo });
+    }
+    if (st.shatter && st.shatter.remainingSec > 0) {
+      badges.push({ label: `◆${st.shatter.stacks}`, color: palette.elements.kinetic });
+    }
+    if (st.vulnerable && st.vulnerable.remainingSec > 0) {
+      badges.push({ label: `✦${st.vulnerable.stacks}`, color: palette.elements.photonic });
+    }
+
+    const fontPx = Math.max(8, Math.round(11 * this.scale));
+    let nextY = topY;
+
+    if (badges.length > 0) {
+      ctx.font = `700 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const itemW = Math.max(24, fontPx * 3.1);
+      const totalW = badges.length * itemW;
+      let startX = cx - totalW * 0.5 + itemW * 0.5;
+      for (let i = 0; i < badges.length; i++) {
+        const b = badges[i];
+        if (!b) continue;
+        ctx.fillStyle = 'rgba(7, 9, 15, 0.85)';
+        ctx.fillRect(startX - itemW * 0.46, nextY, itemW * 0.92, fontPx + 3);
+        ctx.fillStyle = b.color;
+        ctx.fillText(b.label, startX, nextY + 1);
+        startX += itemW;
+      }
+      nextY += fontPx + 5;
+    }
+
+    // 3.5s Paralyze Immunity diminishing gray bar
+    if (e.paralyzeImmunitySec > 0) {
+      const immRatio = Math.max(0, Math.min(1, e.paralyzeImmunitySec / 3.5));
+      const barW = Math.max(32, maxW * 0.72);
+      const barH = Math.max(2.5, 4 * this.scale);
+      const bx = cx - barW * 0.5;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(bx, nextY, barW, barH);
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(bx, nextY, barW * immRatio, barH);
     }
   }
 
@@ -1300,33 +1477,63 @@ export class NeonRenderer {
       // Canvas Y is inverted relative to arena vy
       const angle = Math.atan2(-p.vy, p.vx);
 
+      const isArcOrb = p.skillId === 'arc_orb';
+      const allyOp = this.options.allyVfxOpacity;
+
       ctx.save();
+      ctx.globalAlpha = isArcOrb ? Math.max(0.55, allyOp) : allyOp;
       ctx.translate(cx, cy);
       ctx.rotate(angle);
 
       // Soft halo for crits or larger orbs
-      if (p.isCrit || r > 5) {
-        ctx.fillStyle = this.hexToRgba(color, 0.25);
+      if ((p.isCrit || r > 5) && this.options.bloomIntensity > 0.05) {
+        ctx.fillStyle = this.hexToRgba(color, 0.22 * this.options.bloomIntensity);
         ctx.beginPath();
-        ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+        ctx.arc(0, 0, r * 1.8, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      if (p.element === 'kinetic' || p.element === 'photonic' || p.element === 'cryo') {
-        // Sleek elongated neon dart/lance
+      if (p.element === 'kinetic') {
+        // Twin parallel chevron darts (>>)
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1.5, r * 0.42);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const offset of [r * 0.45, -r * 0.55]) {
+          ctx.beginPath();
+          ctx.moveTo(offset - r * 0.7, -r * 0.72);
+          ctx.lineTo(offset + r * 0.75, 0);
+          ctx.lineTo(offset - r * 0.7, r * 0.72);
+          ctx.stroke();
+        }
+      } else if (p.element === 'photonic') {
+        // Elongated laser needle
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.moveTo(r * 1.7, 0);
-        ctx.lineTo(-r * 0.4, r * 0.72);
-        ctx.lineTo(-r * 1.4, 0);
-        ctx.lineTo(-r * 0.4, -r * 0.72);
+        ctx.moveTo(r * 2.4, 0);
+        ctx.lineTo(0, r * 0.36);
+        ctx.lineTo(-r * 2.2, 0);
+        ctx.lineTo(0, -r * 0.36);
         ctx.closePath();
         ctx.fill();
 
         ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(-r * 1.2, -r * 0.14, r * 2.6, r * 0.28);
+      } else if (p.element === 'cryo') {
+        // Barbed hexagonal crystal spear (#88D8FF)
+        ctx.fillStyle = this.hexToRgba(color, 0.45);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1.4, r * 0.32);
         ctx.beginPath();
-        ctx.arc(r * 0.2, 0, r * 0.35, 0, Math.PI * 2);
+        ctx.moveTo(r * 1.9, 0);
+        ctx.lineTo(r * 0.4, r * 0.85);
+        ctx.lineTo(-r * 0.65, r * 0.45);
+        ctx.lineTo(-r * 1.5, 0);
+        ctx.lineTo(-r * 0.65, -r * 0.45);
+        ctx.lineTo(r * 0.4, -r * 0.85);
+        ctx.closePath();
         ctx.fill();
+        ctx.stroke();
       } else if (p.element === 'graviton') {
         ctx.strokeStyle = color;
         ctx.lineWidth = Math.max(1.5, r * 0.4);
@@ -1334,7 +1541,7 @@ export class NeonRenderer {
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.stroke();
       } else {
-        // Thermal / Voltaic glowing orb with short tail
+        // Thermal / Voltaic glowing orb with short tail (Arc Orb gets crisp >= 0.55 wireframe)
         ctx.strokeStyle = this.hexToRgba(color, 0.5);
         ctx.lineWidth = r * 0.9;
         ctx.lineCap = 'round';
@@ -1348,10 +1555,18 @@ export class NeonRenderer {
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
-        ctx.fill();
+        if (isArcOrb) {
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.5, 2 * this.scale);
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       ctx.restore();
@@ -1371,7 +1586,8 @@ export class NeonRenderer {
       const b = beams[i];
       if (!b || b.ttlSec <= 0) continue;
 
-      const alpha = Math.max(0, Math.min(1, b.ttlSec / Math.max(0.001, b.maxTtlSec)));
+      const allyOp = this.options.allyVfxOpacity;
+      const alpha = Math.max(0, Math.min(1, b.ttlSec / Math.max(0.001, b.maxTtlSec))) * allyOp;
       const x1 = this.toX(b.x1);
       const y1 = this.toY(b.y1);
       const x2 = this.toX(b.x2);
@@ -1379,16 +1595,19 @@ export class NeonRenderer {
       const w = Math.max(1.5, this.toR(b.width));
 
       // Outer neon glow
-      ctx.globalAlpha = alpha * 0.28;
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = w * 3.0;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
+      if (this.options.bloomIntensity > 0.05) {
+        ctx.globalAlpha = alpha * 0.28 * this.options.bloomIntensity;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = w * 3.0;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
 
       // Mid saturated beam
       ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = b.color;
       ctx.lineWidth = w * 1.3;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -1433,7 +1652,7 @@ export class NeonRenderer {
       const cy = this.toY(p.y);
       const size = Math.max(1.2, this.toR(p.size));
 
-      ctx.globalAlpha = life * 0.92;
+      ctx.globalAlpha = life * 0.92 * this.options.allyVfxOpacity;
       if (p.ring) {
         const expandR = size * (1.8 - life * 0.8);
         ctx.strokeStyle = p.color;
@@ -1589,16 +1808,9 @@ export class NeonRenderer {
     const w = ARENA_WIDTH * this.scale;
     const h = ARENA_HEIGHT * this.scale;
 
-    // Hit-stop micro-flash on heavy crit/combo impact
-    if (this.options.hitStopFlashEnabled && snapshot.hitStopSec > 0) {
-      const flashAlpha = Math.min(0.22, snapshot.hitStopSec * 3.5);
-      ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha.toFixed(3)})`;
-      ctx.fillRect(x0, y0, w, h);
-    }
-
-    // Overdrive neon border pulse
+    // Overdrive neon border pulse (<= 1.5 Hz oscillator, omega <= 9.0; zero full-arena white flash)
     if (snapshot.overdriveActiveSec > 0) {
-      const pulse = 0.35 + 0.3 * Math.sin(this.animTime * 12);
+      const pulse = 0.35 + 0.3 * Math.sin(this.animTime * 7.0);
       ctx.save();
       ctx.strokeStyle = palette.overdriveAccent;
       ctx.globalAlpha = pulse;
@@ -1618,12 +1830,14 @@ export class NeonRenderer {
     const w = ARENA_WIDTH * this.scale;
     const h = ARENA_HEIGHT * this.scale;
 
-    // Subtle animated scanlines
-    const step = Math.max(3, palette.scanlineStep);
-    const shift = this.options.reducedMotion ? 0 : Math.floor(this.animTime * 12) % step;
-    ctx.fillStyle = palette.scanlineColor;
-    for (let sy = y0 + shift; sy < y0 + h; sy += step) {
-      ctx.fillRect(x0, sy, w, 1);
+    // Strictly 0 Hz static scanlines (shift = 0, alpha <= 0.08)
+    if (this.options.scanlinesEnabled) {
+      const step = Math.max(3, palette.scanlineStep);
+      const shift = 0;
+      ctx.fillStyle = palette.scanlineColor;
+      for (let sy = y0 + shift; sy < y0 + h; sy += step) {
+        ctx.fillRect(x0, sy, w, 1);
+      }
     }
 
     // Subtle edge vignette

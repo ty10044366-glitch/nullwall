@@ -6,20 +6,21 @@
 :root,
 [data-theme='cyber_neon'] {
   --nw-bg: #07090f;
-  --nw-bg-elevated: #0c1220;
-  --nw-bg-panel: rgba(11, 16, 30, 0.92);
-  --nw-bg-card: rgba(15, 23, 42, 0.88);
-  --nw-border: rgba(0, 240, 255, 0.24);
-  --nw-border-strong: rgba(0, 240, 255, 0.58);
-  --nw-text: #e2e8f0;
-  --nw-text-dim: #8b9bb4;
+  --nw-bg-elevated: #0b0f19;
+  --nw-bg-panel: rgba(11, 15, 25, 0.96);
+  --nw-bg-card: rgba(11, 15, 25, 0.94);
+  --nw-border: #2a3548;
+  --nw-border-strong: rgba(0, 240, 255, 0.62);
+  --nw-text: #f8fafc;
+  --nw-text-dim: #94a3b8;
   --nw-accent: #00f0ff;
   --nw-accent-2: #e026ff;
   --nw-success: #39ff88;
   --nw-warn: #ffb84d;
-  --nw-danger: #ff4d2e;
-  --nw-gold: #ffe600;
-  --nw-glow: 0 0 16px rgba(0, 240, 255, 0.25);
+  --nw-danger: #ff5e5b;
+  --nw-gold: #ffd60a;
+  --nw-glow: 0 0 0 1px rgba(0, 240, 255, 0.35);
+  --nw-font-scale: 1;
   --nw-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --nw-font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
@@ -76,6 +77,8 @@ body,
   background: var(--nw-bg);
   color: var(--nw-text);
   font-family: var(--nw-font-sans);
+  font-size: calc(13px * var(--nw-font-scale));
+  font-variant-numeric: tabular-nums slashed-zero;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   user-select: none;
@@ -94,7 +97,9 @@ button {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 50% 0%, rgba(0, 240, 255, 0.06), transparent 60%), var(--nw-bg);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--nw-bg);
 }
 
 .nw-topbar {
@@ -233,23 +238,23 @@ button {
 }
 
 .nw-btn-sm {
-  padding: 5px 10px;
-  min-height: 30px;
-  font-size: 11px;
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: max(12px, calc(12px * var(--nw-font-scale)));
 }
 
 .nw-tag {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: 3px;
   font-family: var(--nw-font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--nw-text);
+  border: 1px solid #2a3548;
+  background: #1e293b;
+  color: #f8fafc;
 }
 
 .nw-badge-dlc {
@@ -826,13 +831,12 @@ button {
 .nw-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(4, 7, 14, 0.86);
-  backdrop-filter: blur(6px);
+  background: rgba(4, 7, 14, 0.94);
   z-index: 28;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  padding: 12px;
   overflow-y: auto;
 }
 
@@ -842,13 +846,13 @@ button {
   max-height: 100%;
   overflow-y: auto;
   background: var(--nw-bg-panel);
-  border: 1px solid var(--nw-border-strong);
-  border-radius: 12px;
+  border: 1px solid var(--nw-border);
+  border-radius: 4px;
   padding: 16px;
-  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.7), var(--nw-glow);
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.8);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .nw-shop-grid {
@@ -857,10 +861,14 @@ button {
   gap: 10px;
 }
 
+[data-font-scale-lg='true'] .nw-shop-grid {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .nw-shop-card {
   background: var(--nw-bg-card);
   border: 1px solid var(--nw-border);
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -873,17 +881,21 @@ button {
 }
 
 .nw-shop-card.locked {
-  box-shadow: inset 0 0 0 1px var(--nw-gold);
+  border: 2px solid var(--nw-gold);
 }
 
 .nw-shop-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--nw-bg-panel);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   padding-top: 8px;
   border-top: 1px solid var(--nw-border);
+  z-index: 5;
 }
 
 .nw-stat-grid {
@@ -976,8 +988,8 @@ button {
   .nw-btn,
   .nw-btn-sm,
   .nw-seg-btn {
-    min-height: 44px;
-    min-width: 44px;
+    min-height: 48px;
+    min-width: 48px;
     padding: 8px 10px;
   }
 
@@ -991,20 +1003,21 @@ button {
   }
 
   .nw-shop-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
   }
 
   .nw-shop-footer {
-    flex-direction: column;
+    flex-direction: row;
     align-items: stretch;
   }
 
   .nw-shop-footer .nw-btn {
-    width: 100%;
+    flex: 1;
   }
 
   .nw-stage-btn {
-    min-height: 44px;
+    min-height: 48px;
   }
 }
 
@@ -1014,38 +1027,40 @@ button {
 
 .nw-mobile-preview .nw-topbar {
   padding: 6px 8px;
-  gap: 6px;
+  gap: 8px;
 }
 
 .nw-mobile-preview .nw-topbar-controls,
 .nw-mobile-preview .nw-seg-group {
   flex-wrap: wrap;
   max-width: 100%;
+  gap: 4px;
 }
 
 .nw-mobile-preview .nw-btn,
 .nw-mobile-preview .nw-btn-sm,
 .nw-mobile-preview .nw-seg-btn {
-  min-height: 44px;
-  min-width: 44px;
+  min-height: 48px;
+  min-width: 48px;
   padding: 8px 10px;
 }
 
 .nw-mobile-preview .nw-shop-grid {
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
 }
 
 .nw-mobile-preview .nw-shop-footer {
-  flex-direction: column;
+  flex-direction: row;
   align-items: stretch;
 }
 
 .nw-mobile-preview .nw-shop-footer .nw-btn {
-  width: 100%;
+  flex: 1;
 }
 
 .nw-mobile-preview .nw-stage-btn {
-  min-height: 44px;
+  min-height: 48px;
 }
 
 /* ---------- Wave 1 Onboarding Banner, Volume Sliders & Shop Hints ---------- */
@@ -1133,10 +1148,132 @@ button {
 .nw-input {
   width: 100%;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: 4px;
   border: 1px solid var(--nw-border-strong);
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.55);
   color: var(--nw-text);
   font-family: var(--nw-font-mono);
   font-size: 12px;
+}
+
+/* ---------- Spec v1.3: Semantic Rich-Text, 24x1TB PCB & Mobile Skill Strip ---------- */
+
+.rt-body {
+  color: #f8fafc;
+}
+
+.rt-num {
+  color: #ffd60a;
+  font-family: var(--nw-font-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.rt-tradeoff {
+  color: #ff5e5b;
+  font-weight: 600;
+}
+
+.rt-el {
+  font-family: var(--nw-font-mono);
+  font-weight: 700;
+}
+
+.rt-cap {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #1e293b;
+  border: 1px solid #94a3b8;
+  color: #e2e8f0;
+  font-family: var(--nw-font-mono);
+  font-size: 12px;
+}
+
+.nw-pcb-rack {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+  padding: 10px;
+  background: #07090f;
+  border: 1px solid #2a3548;
+  border-radius: 4px;
+}
+
+.nw-pcb-bank {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 4px;
+  background: #0b0f19;
+  border: 1px solid #1e293b;
+  border-radius: 3px;
+}
+
+.nw-pcb-pin {
+  height: 18px;
+  border-radius: 2px;
+  background: #141c2c;
+  border: 1px solid #2a3548;
+  transition: background 0.15s;
+}
+
+.nw-pcb-pin.used {
+  background: var(--nw-accent);
+  border-color: #ffffff;
+}
+
+.nw-pcb-pin.locked {
+  background: repeating-linear-gradient(
+    -45deg,
+    #141c2c,
+    #141c2c 3px,
+    #2a3548 3px,
+    #2a3548 6px
+  );
+  border-color: #475569;
+  opacity: 0.7;
+}
+
+.nw-mobile-skill-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 8px;
+  background: #0b0f19;
+  border-top: 1px solid #2a3548;
+  flex-shrink: 0;
+}
+
+.nw-mobile-skill-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  border: 1px solid #2a3548;
+  background: #111827;
+  font-family: var(--nw-font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.nw-mobile-skill-pill.muted {
+  border-color: #ff5e5b;
+  color: #ff5e5b;
+  background: rgba(255, 94, 91, 0.14);
+}
+
+.nw-thumb-row {
+  gap: 8px;
+}
+
+.nw-thumb-row.mirror {
+  grid-template-columns: 1fr 1fr 1fr 1.45fr;
+  direction: rtl;
+}
+
+.nw-thumb-row.mirror > * {
+  direction: ltr;
 }

@@ -14,7 +14,21 @@ export interface SynthAudioState {
   masterVolume: number;
   musicVolume: number;
   sfxVolume: number;
+  combatSfxVolume: number;
+  alertsVolume: number;
+  uiSfxVolume: number;
+  monoAudio: boolean;
+  nightMode: boolean;
 }
+
+type VoiceTier = 'music' | 'tier1' | 'tier2' | 'tier3';
+
+const VOICE_CAPS: Record<VoiceTier, number> = {
+  music: 10,
+  tier1: 4,
+  tier2: 6,
+  tier3: 12,
+};
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -44,7 +58,13 @@ export class SynthEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
-  private sfxBus: GainNode | null = null;
+  private musicDuckGain: GainNode | null = null;
+  private sfxCombatBus: GainNode | null = null;
+  private sfxCombatEq: BiquadFilterNode | null = null;
+  private alertsBus: GainNode | null = null;
+  private uiSfxBus: GainNode | null = null;
+  private nightHpf: BiquadFilterNode | null = null;
+  private nightHighShelf: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
 
   // 4 Adaptive Music Stems + Low-Pass Ducking Filter
@@ -67,15 +87,28 @@ export class SynthEngine {
   // Adaptive mix state
   private enemyDensity = 0;
   private overdriveActive = false;
+  private duckReleaseTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // User settings
+  // 32-Voice hardware oscillator budget counter (10 music + 4 tier1 + 6 tier2 + 12 tier3 = 32)
+  private readonly tierVoices: Record<VoiceTier, number> = {
+    music: 0,
+    tier1: 0,
+    tier2: 0,
+    tier3: 0,
+  };
+
+  // User settings (5 independent buses + Mono + Night Mode)
   private playing = false;
   private muted = false;
   private musicMuted = false;
   private sfxMuted = false;
   private masterVolume = 0.72;
   private musicVolume = 0.58;
-  private sfxVolume = 0.82;
+  private combatSfxVolume = 0.82;
+  private alertsVolume = 0.88;
+  private uiSfxVolume = 0.78;
+  private monoAudio = false;
+  private nightMode = false;
 
   // Per-event throttle timestamps (ms) to keep dense swarms crisp
   private readonly lastSfxTimeMs = new Map<string, number>();
@@ -161,8 +194,49 @@ export class SynthEngine {
   }
 
   public setSfxVolume(vol: number): void {
-    this.sfxVolume = Math.max(0, Math.min(1, vol));
+    const v = Math.max(0, Math.min(1, vol));
+    this.combatSfxVolume = v;
+    this.alertsVolume = v;
+    this.uiSfxVolume = v;
     this.syncBusGains();
+  }
+
+  public setCombatSfxVolume(vol: number): void {
+    this.combatSfxVolume = Math.max(0, Math.min(1, vol));
+    this.syncBusGains();
+  }
+
+  public setAlertsVolume(vol: number): void {
+    this.alertsVolume = Math.max(0, Math.min(1, vol));
+    this.syncBusGains();
+  }
+
+  public setUiSfxVolume(vol: number): void {
+    this.uiSfxVolume = Math.max(0, Math.min(1, vol));
+    this.syncBusGains();
+  }
+
+  public setMonoAudio(enabled: boolean): void {
+    this.monoAudio = enabled;
+    if (this.masterGain) {
+      this.masterGain.channelCountMode = enabled ? 'explicit' : 'max';
+      this.masterGain.channelCount = enabled ? 1 : 2;
+    }
+    this.syncBusGains();
+  }
+
+  public setNightMode(enabled: boolean): void {
+    this.nightMode = enabled;
+    this.syncNightModeDsp();
+  }
+
+  public getActiveVoiceCount(): number {
+    return (
+      this.tierVoices.music +
+      this.tierVoices.tier1 +
+      this.tierVoices.tier2 +
+      this.tierVoices.tier3
+    );
   }
 
   public setMuted(muted: boolean): void {
@@ -189,7 +263,12 @@ export class SynthEngine {
       sfxMuted: this.sfxMuted,
       masterVolume: this.masterVolume,
       musicVolume: this.musicVolume,
-      sfxVolume: this.sfxVolume,
+      sfxVolume: this.combatSfxVolume,
+      combatSfxVolume: this.combatSfxVolume,
+      alertsVolume: this.alertsVolume,
+      uiSfxVolume: this.uiSfxVolume,
+      monoAudio: this.monoAudio,
+      nightMode: this.nightMode,
     };
   }
 
@@ -221,6 +300,13 @@ export class SynthEngine {
     this.overdriveActive = snapshot.overdriveActiveSec > 0;
     this.updateStemMix();
 
+    // Dynamic 3.6 kHz Peaking EQ on sfxCombatBus driven by vfxLod (-6 dB * lod)
+    const ctx = this.ctx;
+    if (ctx && this.sfxCombatEq) {
+      const lod = Math.max(0, Math.min(1, snapshot.vfxLod ?? 0));
+      this.sfxCombatEq.gain.setTargetAtTime(-6 * lod, ctx.currentTime, 0.12);
+    }
+
     if (this.paused) return;
 
     const queue = events !== undefined ? events : snapshot.audioQueue;
@@ -232,8 +318,27 @@ export class SynthEngine {
   private updateMusicFilter(shouldDuck: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.musicFilter) return;
-    const targetHz = shouldDuck ? 650 : 18000;
+    // Shop / Pause LPF: 800 Hz (Q = 0.707) + -4 dB attenuation
+    const targetHz = shouldDuck ? 800 : 18000;
     this.musicFilter.frequency.setTargetAtTime(targetHz, ctx.currentTime, 0.14);
+    this.musicFilter.Q.setTargetAtTime(0.707, ctx.currentTime, 0.05);
+    this.syncBusGains();
+  }
+
+  private duckMusic(db: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicDuckGain) return;
+    const linear = Math.pow(10, db / 20);
+    this.musicDuckGain.gain.setTargetAtTime(linear, ctx.currentTime, 0.008);
+    if (this.duckReleaseTimer !== null) {
+      clearTimeout(this.duckReleaseTimer);
+    }
+    this.duckReleaseTimer = setTimeout(() => {
+      if (this.ctx && this.musicDuckGain) {
+        this.musicDuckGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.2);
+      }
+      this.duckReleaseTimer = null;
+    }, 180);
   }
 
   public processQueue(events: ReadonlyArray<AudioEvent>): void {
@@ -246,8 +351,7 @@ export class SynthEngine {
   public playEvent(ev: AudioEvent): void {
     if (this.muted || this.sfxMuted) return;
     const ctx = this.ctx;
-    const bus = this.sfxBus;
-    if (!ctx || !bus || ctx.state !== 'running') return;
+    if (!ctx || ctx.state !== 'running') return;
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const throttleKey = ev.kind === 'fire' ? `fire:${ev.element ?? 'kinetic'}` : ev.kind;
@@ -259,40 +363,52 @@ export class SynthEngine {
 
     const intensity = Math.max(0.25, Math.min(1.5, ev.intensity ?? 1));
     const t = ctx.currentTime;
+    const combatBus = this.sfxCombatBus;
+    const alertsBus = this.alertsBus;
+    const uiBus = this.uiSfxBus;
 
     switch (ev.kind) {
       case 'fire':
-        this.sfxFire(ctx, bus, t, ev.element ?? 'kinetic', intensity);
+        if (combatBus) this.sfxFire(ctx, combatBus, t, ev.element ?? 'kinetic', intensity);
         break;
       case 'hit':
-        this.sfxHit(ctx, bus, t, intensity);
+        if (combatBus) this.sfxHit(ctx, combatBus, t, intensity);
         break;
       case 'crit':
-        this.sfxCrit(ctx, bus, t, intensity);
+        this.duckMusic(-4);
+        if (combatBus) this.sfxCrit(ctx, combatBus, t, intensity);
         break;
       case 'combo':
-        this.sfxCombo(ctx, bus, t, intensity);
+        this.duckMusic(-4);
+        if (alertsBus) this.sfxCombo(ctx, alertsBus, t, intensity);
         break;
       case 'overdrive':
-        this.sfxOverdrive(ctx, bus, t);
+        this.duckMusic(-6);
+        if (alertsBus) this.sfxOverdrive(ctx, alertsBus, t);
         break;
       case 'wall_hit':
-        this.sfxWallHit(ctx, bus, t, intensity);
+        this.duckMusic(-6);
+        if (alertsBus) this.sfxWallHit(ctx, alertsBus, t, intensity);
         break;
       case 'wave_clear':
-        this.sfxWaveClear(ctx, bus, t);
+        if (alertsBus) this.sfxWaveClear(ctx, alertsBus, t);
         break;
       case 'boss_warn':
-        this.sfxBossWarn(ctx, bus, t);
+        this.duckMusic(-6);
+        if (alertsBus) this.sfxBossWarn(ctx, alertsBus, t);
         break;
       case 'shop_buy':
-        this.sfxShopBuy(ctx, bus, t);
+        if (uiBus) this.sfxShopBuy(ctx, uiBus, t);
         break;
     }
   }
 
   public dispose(): void {
     this.stopMusic();
+    if (this.duckReleaseTimer !== null) {
+      clearTimeout(this.duckReleaseTimer);
+      this.duckReleaseTimer = null;
+    }
     if (this.unlockCleanup) {
       this.unlockCleanup();
       this.unlockCleanup = null;
@@ -303,14 +419,24 @@ export class SynthEngine {
     }
     this.masterGain = null;
     this.musicBus = null;
+    this.musicDuckGain = null;
     this.musicFilter = null;
-    this.sfxBus = null;
+    this.sfxCombatBus = null;
+    this.sfxCombatEq = null;
+    this.alertsBus = null;
+    this.uiSfxBus = null;
+    this.nightHpf = null;
+    this.nightHighShelf = null;
     this.compressor = null;
     this.bassStem = null;
     this.arpStem = null;
     this.percStem = null;
     this.leadStem = null;
     this.noiseBuffer = null;
+    this.tierVoices.music = 0;
+    this.tierVoices.tier1 = 0;
+    this.tierVoices.tier2 = 0;
+    this.tierVoices.tier3 = 0;
   }
 
   // --------------------------------------------------------------------------
@@ -332,35 +458,76 @@ export class SynthEngine {
     this.ctx = ctx;
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -12;
+    compressor.threshold.value = this.nightMode ? -24 : -12;
     compressor.knee.value = 18;
-    compressor.ratio.value = 6;
+    compressor.ratio.value = this.nightMode ? 10 : 6;
     compressor.attack.value = 0.005;
     compressor.release.value = 0.14;
     compressor.connect(ctx.destination);
     this.compressor = compressor;
 
+    // Night Mode DSP chain (95 Hz HPF + 5.2 kHz -3.5 dB High-Shelf)
+    const nightHighShelf = ctx.createBiquadFilter();
+    nightHighShelf.type = 'highshelf';
+    nightHighShelf.frequency.value = 5200;
+    nightHighShelf.gain.value = this.nightMode ? -3.5 : 0;
+    nightHighShelf.connect(compressor);
+    this.nightHighShelf = nightHighShelf;
+
+    const nightHpf = ctx.createBiquadFilter();
+    nightHpf.type = 'highpass';
+    nightHpf.frequency.value = this.nightMode ? 95 : 18;
+    nightHpf.Q.value = 0.707;
+    nightHpf.connect(nightHighShelf);
+    this.nightHpf = nightHpf;
+
     const masterGain = ctx.createGain();
-    masterGain.gain.value = this.muted ? 0 : this.masterVolume;
-    masterGain.connect(compressor);
+    masterGain.channelCountMode = this.monoAudio ? 'explicit' : 'max';
+    masterGain.channelCount = this.monoAudio ? 1 : 2;
+    masterGain.gain.value = this.muted ? 0 : this.masterVolume * (this.monoAudio ? 0.7079 : 1);
+    masterGain.connect(nightHpf);
     this.masterGain = masterGain;
 
     const musicFilter = ctx.createBiquadFilter();
     musicFilter.type = 'lowpass';
-    musicFilter.frequency.value = this.paused || this.ducked ? 650 : 18000;
-    musicFilter.Q.value = 0.8;
+    musicFilter.frequency.value = this.paused || this.ducked ? 800 : 18000;
+    musicFilter.Q.value = 0.707;
     musicFilter.connect(masterGain);
     this.musicFilter = musicFilter;
 
+    const musicDuckGain = ctx.createGain();
+    musicDuckGain.gain.value = 1.0;
+    musicDuckGain.connect(musicFilter);
+    this.musicDuckGain = musicDuckGain;
+
     const musicBus = ctx.createGain();
     musicBus.gain.value = this.musicMuted ? 0 : this.musicVolume;
-    musicBus.connect(musicFilter);
+    musicBus.connect(musicDuckGain);
     this.musicBus = musicBus;
 
-    const sfxBus = ctx.createGain();
-    sfxBus.gain.value = this.sfxMuted ? 0 : this.sfxVolume;
-    sfxBus.connect(masterGain);
-    this.sfxBus = sfxBus;
+    // Combat SFX Bus with 3.6 kHz Dynamic Peaking EQ
+    const sfxCombatEq = ctx.createBiquadFilter();
+    sfxCombatEq.type = 'peaking';
+    sfxCombatEq.frequency.value = 3600;
+    sfxCombatEq.Q.value = 1.2;
+    sfxCombatEq.gain.value = 0;
+    sfxCombatEq.connect(masterGain);
+    this.sfxCombatEq = sfxCombatEq;
+
+    const sfxCombatBus = ctx.createGain();
+    sfxCombatBus.gain.value = this.sfxMuted ? 0 : this.combatSfxVolume;
+    sfxCombatBus.connect(sfxCombatEq);
+    this.sfxCombatBus = sfxCombatBus;
+
+    const alertsBus = ctx.createGain();
+    alertsBus.gain.value = this.sfxMuted ? 0 : this.alertsVolume;
+    alertsBus.connect(masterGain);
+    this.alertsBus = alertsBus;
+
+    const uiSfxBus = ctx.createGain();
+    uiSfxBus.gain.value = this.sfxMuted ? 0 : this.uiSfxVolume;
+    uiSfxBus.connect(masterGain);
+    this.uiSfxBus = uiSfxBus;
 
     // 4 Stems
     const bassStem = ctx.createGain();
@@ -395,19 +562,54 @@ export class SynthEngine {
     return ctx;
   }
 
+  private syncNightModeDsp(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (this.nightHpf) {
+      this.nightHpf.frequency.setTargetAtTime(this.nightMode ? 95 : 18, now, 0.05);
+    }
+    if (this.nightHighShelf) {
+      this.nightHighShelf.gain.setTargetAtTime(this.nightMode ? -3.5 : 0, now, 0.05);
+    }
+    if (this.compressor) {
+      this.compressor.threshold.setTargetAtTime(this.nightMode ? -24 : -12, now, 0.05);
+      this.compressor.ratio.setTargetAtTime(this.nightMode ? 10 : 6, now, 0.05);
+    }
+  }
+
   private syncBusGains(): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    const monoComp = this.monoAudio ? 0.7079 : 1.0; // -3 dB mono compensation
+    const shopDuckGain = this.paused || this.ducked ? 0.631 : 1.0; // -4 dB in shop/pause
     if (this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume, now, 0.03);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume * monoComp, now, 0.03);
     }
     if (this.musicBus) {
-      this.musicBus.gain.setTargetAtTime(this.musicMuted ? 0 : this.musicVolume, now, 0.05);
+      this.musicBus.gain.setTargetAtTime(this.musicMuted ? 0 : this.musicVolume * shopDuckGain, now, 0.05);
     }
-    if (this.sfxBus) {
-      this.sfxBus.gain.setTargetAtTime(this.sfxMuted ? 0 : this.sfxVolume, now, 0.02);
+    if (this.sfxCombatBus) {
+      this.sfxCombatBus.gain.setTargetAtTime(this.sfxMuted ? 0 : this.combatSfxVolume, now, 0.02);
     }
+    if (this.alertsBus) {
+      this.alertsBus.gain.setTargetAtTime(this.sfxMuted ? 0 : this.alertsVolume, now, 0.02);
+    }
+    if (this.uiSfxBus) {
+      this.uiSfxBus.gain.setTargetAtTime(this.sfxMuted ? 0 : this.uiSfxVolume, now, 0.02);
+    }
+  }
+
+  private tryTrackVoice(tier: VoiceTier, node: OscillatorNode | AudioBufferSourceNode): boolean {
+    if (this.tierVoices[tier] >= VOICE_CAPS[tier] || this.getActiveVoiceCount() >= 32) {
+      return false;
+    }
+    this.tierVoices[tier] += 1;
+    node.onended = () => {
+      this.tierVoices[tier] = Math.max(0, this.tierVoices[tier] - 1);
+    };
+    return true;
   }
 
   private updateStemMix(): void {
@@ -584,6 +786,7 @@ export class SynthEngine {
 
   private triggerKick(ctx: AudioContext, dest: AudioNode, time: number): void {
     const osc = ctx.createOscillator();
+    if (!this.tryTrackVoice('music', osc)) return;
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(145, time);
@@ -601,6 +804,7 @@ export class SynthEngine {
   private triggerSnare(ctx: AudioContext, dest: AudioNode, time: number): void {
     if (!this.noiseBuffer) return;
     const src = ctx.createBufferSource();
+    if (!this.tryTrackVoice('music', src)) return;
     src.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
@@ -622,6 +826,7 @@ export class SynthEngine {
   private triggerHat(ctx: AudioContext, dest: AudioNode, time: number, level: number): void {
     if (!this.noiseBuffer) return;
     const src = ctx.createBufferSource();
+    if (!this.tryTrackVoice('music', src)) return;
     src.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
@@ -651,6 +856,7 @@ export class SynthEngine {
     intensity: number
   ): void {
     const osc = ctx.createOscillator();
+    if (!this.tryTrackVoice('tier3', osc)) return;
     const gain = ctx.createGain();
     const vol = 0.09 * intensity;
 
@@ -661,6 +867,8 @@ export class SynthEngine {
         osc.frequency.exponentialRampToValueAtTime(95, t + 0.045);
         gain.gain.setValueAtTime(vol, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+        osc.connect(gain);
+        gain.connect(dest);
         break;
       case 'thermal':
         osc.type = 'sawtooth';
@@ -668,6 +876,8 @@ export class SynthEngine {
         osc.frequency.exponentialRampToValueAtTime(75, t + 0.09);
         gain.gain.setValueAtTime(vol * 0.9, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+        osc.connect(gain);
+        gain.connect(dest);
         break;
       case 'voltaic':
         osc.type = 'square';
@@ -675,6 +885,8 @@ export class SynthEngine {
         osc.frequency.exponentialRampToValueAtTime(410, t + 0.055);
         gain.gain.setValueAtTime(vol * 0.72, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+        osc.connect(gain);
+        gain.connect(dest);
         break;
       case 'photonic':
         osc.type = 'sine';
@@ -682,31 +894,58 @@ export class SynthEngine {
         osc.frequency.exponentialRampToValueAtTime(1840, t + 0.07);
         gain.gain.setValueAtTime(vol * 0.8, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+        osc.connect(gain);
+        gain.connect(dest);
         break;
-      case 'graviton':
+      case 'graviton': {
+        // Sub-bass + Missing-Fundamental 180-460 Hz harmonic layer for mobile/handheld speakers
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(165, t);
-        osc.frequency.exponentialRampToValueAtTime(62, t + 0.11);
+        osc.frequency.setValueAtTime(115, t);
+        osc.frequency.exponentialRampToValueAtTime(58, t + 0.11);
         gain.gain.setValueAtTime(vol * 1.05, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+        osc.connect(gain);
+        gain.connect(dest);
+
+        const harm = ctx.createOscillator();
+        if (this.tryTrackVoice('tier3', harm)) {
+          const harmGain = ctx.createGain();
+          harm.type = 'triangle';
+          harm.frequency.setValueAtTime(420, t);
+          harm.frequency.exponentialRampToValueAtTime(190, t + 0.11);
+          harmGain.gain.setValueAtTime(vol * 0.55, t);
+          harmGain.gain.exponentialRampToValueAtTime(0.001, t + 0.115);
+          harm.connect(harmGain);
+          harmGain.connect(dest);
+          harm.start(t);
+          harm.stop(t + 0.125);
+        }
         break;
-      case 'cryo':
+      }
+      case 'cryo': {
+        // Crystal chime with 7.5 kHz low-pass ceiling to prevent ear fatigue
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(7500, t);
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(2100, t);
         osc.frequency.exponentialRampToValueAtTime(1320, t + 0.065);
         gain.gain.setValueAtTime(vol * 0.78, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+        osc.connect(lpf);
+        lpf.connect(gain);
+        gain.connect(dest);
         break;
+      }
     }
 
-    osc.connect(gain);
-    gain.connect(dest);
     osc.start(t);
     osc.stop(t + 0.13);
   }
 
   private sfxHit(ctx: AudioContext, dest: AudioNode, t: number, intensity: number): void {
     const osc = ctx.createOscillator();
+    if (!this.tryTrackVoice('tier3', osc)) return;
     const gain = ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(340, t);
@@ -722,39 +961,44 @@ export class SynthEngine {
   private sfxCrit(ctx: AudioContext, dest: AudioNode, t: number, intensity: number): void {
     // Sub-bass thump
     const sub = ctx.createOscillator();
-    const subGain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(110, t);
-    sub.frequency.exponentialRampToValueAtTime(38, t + 0.14);
-    subGain.gain.setValueAtTime(0.32 * intensity, t);
-    subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    sub.connect(subGain);
-    subGain.connect(dest);
-    sub.start(t);
-    sub.stop(t + 0.17);
+    if (this.tryTrackVoice('tier2', sub)) {
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(110, t);
+      sub.frequency.exponentialRampToValueAtTime(38, t + 0.14);
+      subGain.gain.setValueAtTime(0.32 * intensity, t);
+      subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      sub.connect(subGain);
+      subGain.connect(dest);
+      sub.start(t);
+      sub.stop(t + 0.17);
+    }
 
     // Crisp harmonic ping
     const ping = ctx.createOscillator();
-    const pingGain = ctx.createGain();
-    ping.type = 'triangle';
-    ping.frequency.setValueAtTime(1480, t);
-    ping.frequency.exponentialRampToValueAtTime(880, t + 0.08);
-    pingGain.gain.setValueAtTime(0.11 * intensity, t);
-    pingGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-    ping.connect(pingGain);
-    pingGain.connect(dest);
-    ping.start(t);
-    ping.stop(t + 0.1);
+    if (this.tryTrackVoice('tier2', ping)) {
+      const pingGain = ctx.createGain();
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(1480, t);
+      ping.frequency.exponentialRampToValueAtTime(880, t + 0.08);
+      pingGain.gain.setValueAtTime(0.11 * intensity, t);
+      pingGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      ping.connect(pingGain);
+      pingGain.connect(dest);
+      ping.start(t);
+      ping.stop(t + 0.1);
+    }
   }
 
   private sfxCombo(ctx: AudioContext, dest: AudioNode, t: number, intensity: number): void {
-    // Euphoric rising synthwave chord arpeggio (D5, F#5, A5, C#6, E6)
-    const freqs = [587.33, 739.99, 880.0, 1108.73, 1318.51];
+    // D Natural Minor arpeggio (D5, F5, A5, C6, E6) — zero major/minor clash
+    const freqs = [587.33, 698.46, 880.0, 1046.5, 1318.51];
     for (let i = 0; i < freqs.length; i++) {
       const f = freqs[i];
       if (!f) continue;
       const start = t + i * 0.042;
       const osc = ctx.createOscillator();
+      if (!this.tryTrackVoice('tier1', osc)) continue;
       const gain = ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(f, start);

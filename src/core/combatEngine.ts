@@ -153,10 +153,12 @@ export class CombatEngine {
 
   // Juice & mutators
   private hitStopSec = 0;
+  private hitStopCooldownSec = 0;
   private screenShake = 0;
   private activeMutatorDef: EndlessMutatorDef | null = null;
   private stats: RunStats;
   private enemyDensityRatio = 0;
+  private vfxLod = 0;
 
   // Per-wave combo / chain state
   private readonly superchargedProjIds = new Set<number>();
@@ -333,6 +335,7 @@ export class CombatEngine {
       activeMutator: this.activeMutatorDef ? this.activeMutatorDef.name : null,
       stats: this.stats,
       enemyDensityRatio: this.enemyDensityRatio,
+      vfxLod: this.vfxLod,
     };
   }
 
@@ -375,7 +378,7 @@ export class CombatEngine {
     this.overdriveActiveSec = this.coreDef.overdrive.durationSec + chipBonusDur;
     this.pushAudio({ kind: 'overdrive', intensity: 1.0 });
     this.screenShake = Math.max(this.screenShake, 10);
-    this.hitStopSec = Math.max(this.hitStopSec, 0.045);
+    this.requestHitStop(0.04);
 
     const effectKey = this.coreDef.overdrive.effectKey;
     switch (effectKey) {
@@ -895,6 +898,9 @@ export class CombatEngine {
     if (this.hitStopSec > 0) {
       this.hitStopSec = Math.max(0, this.hitStopSec - dt);
     }
+    if (this.hitStopCooldownSec > 0) {
+      this.hitStopCooldownSec = Math.max(0, this.hitStopCooldownSec - dt);
+    }
     if (this.screenShake > 0) {
       this.screenShake = Math.max(0, this.screenShake - dt * 28);
     }
@@ -972,8 +978,17 @@ export class CombatEngine {
     // 8. Compact dead entities
     this.compactEntities();
 
-    // 9. Update adaptive audio density ratio
+    // 9. Update adaptive audio density ratio & composite _GlobalVfxLod (Spec v1.3 §6.2)
     this.enemyDensityRatio = Math.min(1, this.enemies.length / 45);
+    const activeVfxScore =
+      this.projectiles.length +
+      this.particles.length +
+      2 * this.beams.length +
+      3 * this.fields.length;
+    const targetVfxLod = Math.max(0, Math.min(1, (activeVfxScore - 350) / 400));
+    const vfxTauSec = targetVfxLod > this.vfxLod ? 0.08 : 0.45;
+    const vfxAlpha = 1 - Math.exp(-dt / vfxTauSec);
+    this.vfxLod += (targetVfxLod - this.vfxLod) * vfxAlpha;
 
     // 10. Check Defeat or Wave Clear
     if (this.firewallHp <= 0) {
@@ -1153,6 +1168,8 @@ export class CombatEngine {
       bossMechanicTimer: 0,
       paralyzeImmunitySec: 0,
       hitFlashSec: 0,
+      hitFlashCooldownSec: 0,
+      scalePunchSec: 0,
       statuses: {},
       alive: true,
     };
@@ -1216,6 +1233,8 @@ export class CombatEngine {
       bossMechanicTimer: 4.5,
       paralyzeImmunitySec: 0,
       hitFlashSec: 0,
+      hitFlashCooldownSec: 0,
+      scalePunchSec: 0,
       statuses: {},
       alive: true,
     };
@@ -2817,6 +2836,12 @@ export class CombatEngine {
       if (e.hitFlashSec > 0) {
         e.hitFlashSec = Math.max(0, e.hitFlashSec - dt);
       }
+      if ((e.hitFlashCooldownSec ?? 0) > 0) {
+        e.hitFlashCooldownSec = Math.max(0, (e.hitFlashCooldownSec ?? 0) - dt);
+      }
+      if ((e.scalePunchSec ?? 0) > 0) {
+        e.scalePunchSec = Math.max(0, (e.scalePunchSec ?? 0) - dt);
+      }
 
       // Tick statuses & Burn DoT
       const tick = tickStatuses(e, dt, {
@@ -3152,7 +3177,11 @@ export class CombatEngine {
     if (!Number.isFinite(dmg) || dmg <= 0) return 0;
 
     target.hp -= dmg;
-    target.hitFlashSec = 0.08;
+    if ((target.hitFlashCooldownSec ?? 0) <= 0) {
+      target.hitFlashSec = 0.14;
+      target.scalePunchSec = 0.14;
+      target.hitFlashCooldownSec = 0.35;
+    }
     this.recordDamage(skillState, dmg);
 
     if (res.isCrit) {
@@ -3288,7 +3317,7 @@ export class CombatEngine {
 
     // Boss kill Hit-Stop & screen shake juice
     if (enemy.isBoss) {
-      this.hitStopSec = Math.max(this.hitStopSec, 0.045);
+      this.requestHitStop(0.04);
       this.screenShake = Math.max(this.screenShake, 12);
     }
 
@@ -3753,9 +3782,15 @@ export class CombatEngine {
     return Math.max(0, baseCap + stageBonus);
   }
 
+  private requestHitStop(durSec = 0.04): void {
+    if (this.hitStopCooldownSec > 0) return;
+    this.hitStopSec = durSec;
+    this.hitStopCooldownSec = 0.5;
+  }
+
   private triggerComboJuice(element: ElementType): void {
     this.stats.combosTriggered += 1;
-    this.hitStopSec = Math.max(this.hitStopSec, 0.045);
+    this.requestHitStop(0.04);
     this.pushAudio({ kind: 'combo', element, intensity: 0.85 });
   }
 
